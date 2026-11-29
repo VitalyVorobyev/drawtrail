@@ -71,10 +71,35 @@
           {
             "name": "tag",
             "in": "query",
-            "description": "Only works with this tag label (case-insensitive).",
+            "description": "Only works with this tag label (case-insensitive). Repeat it (`tag=a&tag=b`) for works\nthat carry every one of the tags.",
             "required": false,
             "schema": {
-              "type": "string"
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "untagged",
+            "in": "query",
+            "description": "`true`: only works without any tag.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "group",
+            "in": "query",
+            "description": "`tag`: rows come grouped by tag, each with its `group_tag`.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "How a list is cut into groups.",
+              "enum": [
+                "tag"
+              ]
             }
           },
           {
@@ -2731,8 +2756,264 @@
                 "schema": {
                   "type": "array",
                   "items": {
-                    "$ref": "#/components/schemas/TagCount"
+                    "$ref": "#/components/schemas/Tag"
                   }
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/tags/bulk": {
+      "post": {
+        "tags": [
+          "tags"
+        ],
+        "operationId": "bulk_tags",
+        "parameters": [
+          {
+            "name": "X-Drawtrail-Profile",
+            "in": "header",
+            "description": "Acting profile ID; recorded as the source of added tags",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BulkTags"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkTagsResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`too_many_tags`: a work would carry more than 50. Nothing was changed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/tags/{id}": {
+      "delete": {
+        "tags": [
+          "tags"
+        ],
+        "operationId": "delete_tag",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Tag ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The tag is gone from every work. No work was deleted"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "tags"
+        ],
+        "operationId": "update_tag",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Tag ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TagPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Tag"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`tag_exists`: another tag has that label",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/tags/{id}/merge": {
+      "post": {
+        "tags": [
+          "tags"
+        ],
+        "operationId": "merge_tag",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "ID of the tag that goes away",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TagMerge"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The tag that took over",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Tag"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }
@@ -3175,8 +3456,10 @@
           "page_count",
           "cover",
           "is_favorite",
+          "tag_ids",
           "created_at",
-          "trashed_at"
+          "trashed_at",
+          "group_tag"
         ],
         "properties": {
           "artist_id": {
@@ -3199,6 +3482,17 @@
           "created_date": {
             "$ref": "#/components/schemas/PartialDate"
           },
+          "group_tag": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/GroupTag",
+                "description": "With `group=tag`: the tag this row stands under; null in the group of works without\ntags. Always null in a list that is not grouped."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "id": {
             "type": "string"
           },
@@ -3216,6 +3510,13 @@
           },
           "state": {
             "$ref": "#/components/schemas/ArtworkState"
+          },
+          "tag_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "IDs of the tags the artwork carries."
           },
           "title": {
             "type": [
@@ -3238,12 +3539,23 @@
         "required": [
           "id",
           "label",
+          "color",
           "source",
           "source_profile_id",
           "confirmed",
           "created_at"
         ],
         "properties": {
+          "color": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TagColor"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "confirmed": {
             "type": "boolean",
             "description": "False for a suggestion nobody has accepted yet."
@@ -3415,6 +3727,68 @@
           },
           "role": {
             "$ref": "#/components/schemas/AttachmentRole"
+          }
+        }
+      },
+      "BulkTags": {
+        "type": "object",
+        "description": "Tags to put on and take off many artworks at once.",
+        "required": [
+          "artwork_ids"
+        ],
+        "properties": {
+          "add": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Labels to put on every artwork; tags are created as needed. Up to 20."
+          },
+          "artwork_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Up to 1000 artwork IDs."
+          },
+          "remove": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Labels to take off every artwork; a label that is no tag is ignored. Up to 20."
+          }
+        }
+      },
+      "BulkTagsResult": {
+        "type": "object",
+        "description": "What a bulk change did. Every ID of the request is in exactly one list.",
+        "required": [
+          "tagged",
+          "skipped_trashed",
+          "not_found"
+        ],
+        "properties": {
+          "not_found": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "IDs that are no artwork."
+          },
+          "skipped_trashed": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Artworks left as they were because they are in the trash."
+          },
+          "tagged": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Artworks that now carry every added tag and none of the removed ones."
           }
         }
       },
@@ -3621,6 +3995,33 @@
         "type": "string",
         "format": "binary",
         "description": "Raw file content, as it appears in the OpenAPI document."
+      },
+      "GroupTag": {
+        "type": "object",
+        "description": "The tag a row of a grouped list stands under.",
+        "required": [
+          "id",
+          "label",
+          "color"
+        ],
+        "properties": {
+          "color": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TagColor"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          }
+        }
       },
       "Health": {
         "type": "object",
@@ -4248,25 +4649,119 @@
           }
         }
       },
-      "TagCount": {
+      "Tag": {
         "type": "object",
-        "description": "A tag with the number of artworks (outside the trash) that carry it.",
+        "description": "A tag, with what the works outside the trash say about it.",
         "required": [
           "id",
           "label",
-          "artwork_count"
+          "color",
+          "artwork_count",
+          "cover_artwork_id",
+          "cover",
+          "last_tagged_at",
+          "created_at"
         ],
         "properties": {
           "artwork_count": {
             "type": "integer",
             "format": "int32",
+            "description": "How many works outside the trash carry it. Zero for a tag nothing carries any more.",
             "minimum": 0
+          },
+          "color": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TagColor"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cover": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TagCover",
+                "description": "The chosen cover while that work carries the tag and is outside the trash, else the\nmost recently added work with the tag. Null for a tag without works, or when the\nwork has no picture."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cover_artwork_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The work chosen as the cover; null when none was chosen."
+          },
+          "created_at": {
+            "type": "string"
           },
           "id": {
             "type": "string"
           },
           "label": {
             "type": "string"
+          },
+          "last_tagged_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When the tag was last put on a work that is outside the trash."
+          }
+        }
+      },
+      "TagColor": {
+        "type": "string",
+        "description": "A tag's colour: a key of the app's fixed palette, never a colour value.",
+        "enum": [
+          "red",
+          "orange",
+          "yellow",
+          "green",
+          "teal",
+          "blue",
+          "violet",
+          "pink"
+        ]
+      },
+      "TagCover": {
+        "type": "object",
+        "description": "The picture that stands for a tag.",
+        "required": [
+          "artwork_id",
+          "width",
+          "height",
+          "thumbnail_url"
+        ],
+        "properties": {
+          "artwork_id": {
+            "type": "string",
+            "description": "The work it comes from."
+          },
+          "height": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "thumbnail_url": {
+            "type": "string"
+          },
+          "width": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Pixel size of the picture the URL shows; null when it could not be read.",
+            "minimum": 0
           }
         }
       },
@@ -4282,6 +4777,48 @@
               "type": "string"
             },
             "description": "The complete set of labels the artwork should carry. Tags are created as needed;\nlabels differing only in case are the same tag."
+          }
+        }
+      },
+      "TagMerge": {
+        "type": "object",
+        "required": [
+          "into"
+        ],
+        "properties": {
+          "into": {
+            "type": "string",
+            "description": "ID of the tag that takes over the works. It keeps its own label."
+          }
+        }
+      },
+      "TagPatch": {
+        "type": "object",
+        "description": "Fields to change; absent fields stay as they are. Nullable fields are cleared with null.",
+        "properties": {
+          "color": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TagColor"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cover_artwork_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A work outside the trash that carries the tag; null lets the newest one stand in."
+          },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The new label. `409 tag_exists` when another tag has it (in any case)."
           }
         }
       },

@@ -83,10 +83,11 @@ Failure handling:
 ## Web app
 
 - React 19, TypeScript 7, Vite. Lint with oxlint (type-aware), format with oxfmt (ADR 0004).
-- Server state is fetched and cached per view; there is no client-side database. *Later (M4):* a small upload queue so captures made away from home are sent when the server is reachable.
+- Server state is fetched and cached per view; there is no client-side database. *Later:* a small upload queue so captures made away from home are sent when the server is reachable.
 - Its own design tokens and components, friendly and image-first. The `@vitavision/ui` look is not used; `@vitavision/stage2d` is, for the viewer and editors (ADR 0005).
 - All user-facing strings come from a message catalogue (ADR 0011).
-- Three top-level spaces: Studio, Worlds, Exhibitions. Presentation mode is a separate full-screen route.
+- Two top-level places: the Studio (the wall) and Tags. Worlds and Exhibitions are on hold (PRODUCT).
+- The wall grouped by tag is one paged list from the server (`group=tag`: a row per tag and work, in tag order), cut into sections where the tag changes; each section is its own virtualised wall under a sticky heading. Selecting works for bulk actions is state of the wall page, by artwork ID.
 - Styling is Tailwind CSS 4 over semantic tokens in `src/styles/tokens.css`, the only file with raw colours; light and dark. Server state goes through TanStack Query; routing through react-router (ADR 0004).
 - The wall lays out justified rows from the works' known pixel sizes and keeps only the rows near the screen in the document. The viewer is a child route (`/works/:id`) drawn over the wall, so closing it returns to the same place.
 - The acting profile is chosen on a "who's here?" screen and remembered in the browser's local storage.

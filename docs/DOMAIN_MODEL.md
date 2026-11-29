@@ -11,16 +11,21 @@ A small relational model in SQLite. A work is modelled independently of its file
 | Artwork | M0 | One creative work. Artist profile, title, origin (`paper` / `digital` / `mixed`), creation date + precision, medium, state (`in_progress` / `finished`), cover page, physical location and size of the paper original, trashed-at. |
 | Page | M0 | An ordered part of an artwork: a sheet, a side, a sketchbook spread, a comic page. Position, optional label, correction recipe. A single drawing has one page. |
 | MediaAsset | M0 | An imported file. Owner (page or artwork), role, SHA-256, MIME type, size, original file name, capture metadata as imported, imported-by, imported-at. |
-| Story | M1 | The author's words about a target (artwork; later lore entity). Author profile, text and/or audio asset. Edits keep the previous version. |
+| Story | M1 | The author's words about an artwork. Author profile, text and/or audio asset. Edits keep the previous version. |
 | Comment | M1 | A remark by any profile on an artwork. Never shown as the artist's voice. |
 | Favorite | M1 | (profile, artwork). Each profile has its own. |
-| Tag, ArtworkTag | M1 | Free labels. The link records its source and whether it is confirmed. |
-| Series, SeriesItem | M2 | A named, ordered run of artworks. Membership does not copy files. |
-| LoreEntity | M2 | A character, place, world or thing. Name, aliases, summary, portrait, optional parent (a character or place belongs to a world). |
-| Appearance | M2 | A lore entity appears in an artwork (optionally a page). Role: `appears` or `reference` (reference sheet). |
-| ArtworkLink | M2 | Typed link between two artworks: `redraw_of`, `continues`, `inspired_by`. |
-| Exhibition | M3 | Curator profile, title, introduction, cover, state (`draft` / `open`), opening date. |
-| ExhibitionItem | M3 | Ordered artwork (optionally a page) in an exhibition, with wall text and an audio-guide asset. |
+| Tag | M1 | A free, flat label shared by the family; what it means is theirs to decide. Label as typed, its key (the label tidied and lower-cased: one tag per spelling), optional colour (a key of a fixed palette of eight, never a colour value), optional cover artwork, created-by, created-at. Lives until it is deleted, also when no artwork carries it. |
+| ArtworkTag | M1 | An artwork carries a tag. Source (`profile`, `import`, `suggestion`), the profile, whether it is confirmed, when. |
+
+### Not designed yet
+
+The first concept listed more entities for the two spaces that are now on hold (PRODUCT): series, lore entities (characters, places, worlds), appearances of them in artworks, typed links between artworks, exhibitions and their items. None of them exists in the schema, and none is designed. They are named here only so that nobody mistakes the absence for an oversight. If those spaces come back, their model is drawn then, from how tags were used.
+
+### Tags
+
+- A label is stored without space around it and with single spaces inside; labels that differ only in case are the same tag. A label has at most 50 characters, an artwork at most 50 tags.
+- Renaming keeps the tag's ID and links. Merging tag A into tag B moves A's links to B (an artwork that carried both keeps its link to B) and deletes A. Deleting a tag deletes its links. None of these touches an artwork.
+- The count and the cover of a tag ignore artworks in the trash. Without a chosen cover, or while the chosen one is in the trash or no longer carries the tag, the most recently added artwork with the tag stands in.
 
 ### Media roles
 
@@ -73,4 +78,4 @@ Straightening and cropping are stored on the page as data: four corner points in
 
 - `Family` / multi-tenancy: one library per server. The library ID is enough to tell exports apart.
 - Sync metadata, vector clocks, change logs.
-- AI-generated fields. Added in M5, if ever, as suggestions under the provenance rules above.
+- AI-generated fields. Added later, if ever and only by agreement, as suggestions under the provenance rules above.

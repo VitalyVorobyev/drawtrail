@@ -92,13 +92,17 @@ describe("profile picker", () => {
 describe("shell", () => {
   beforeEach(() => actAs(artist.id));
 
-  test("is the Studio and nothing else: no navigation between spaces", async () => {
+  test("is the Studio with its tags and nothing else: two places, the wall marked as where you are", async () => {
     stubServer(server);
     renderApp();
 
     await screen.findByRole("heading", { name: t("wall.empty.title") });
     expect(screen.getByRole("link", { name: t("app.name") }).getAttribute("href")).toBe("/");
-    expect(screen.queryByRole("navigation")).toBeNull();
+    const places = within(screen.getByRole("navigation", { name: t("nav.label") })).getAllByRole("link");
+    expect(places.map((place) => [place.textContent, place.getAttribute("href"), place.getAttribute("aria-current")])).toEqual([
+      [t("nav.studio"), "/", "page"],
+      [t("nav.tags"), "/tags", null],
+    ]);
   });
 
   test("an address that is not part of the Studio leads back to the wall", async () => {

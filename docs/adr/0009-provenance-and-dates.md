@@ -33,7 +33,7 @@ Years later, the value of the archive depends on knowing whose words these are a
 
 - **Stories.** One story per artwork. Each save that changes it moves the previous version, with its author and time, to `story_revision`; the story's `author_id` is whoever wrote the current version. Stories are not deleted through the API.
 - **Comments** are a separate table and a separate field of the artwork; only the author deletes one.
-- **Tags** record `source` (`profile`, `import`, `suggestion`), the profile and `confirmed`. Only `profile` is written so far. A link keeps its provenance when the tag set is saved again.
+- **Tags** record `source` (`profile`, `import`, `suggestion`), the profile and `confirmed`. Only `profile` is written so far. A link keeps its provenance when the tag set is saved again, when the tag is put on the artwork again in bulk, when the tag is renamed, and when another tag is merged into its tag; a link moved by a merge keeps who made it and when. Bulk tagging records the acting profile on the links it creates.
 - **Artworks and pages** record `updated_by` and `updated_at`.
 - **Sorting by creation date** (`sort=created`): latest first by the earliest day the partial date allows; works with an unknown date follow as their own group, newest import first. The cursor carries the sort date and the ID, so paging is stable across the boundary.
 

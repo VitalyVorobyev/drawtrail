@@ -10,7 +10,7 @@ use sqlx::{
 use uuid::Uuid;
 
 /// Version of the library schema, stored in the `library` row.
-pub const SCHEMA_VERSION: i64 = 2;
+pub const SCHEMA_VERSION: i64 = 3;
 
 const DEFAULT_LIBRARY_NAME: &str = "DrawTrail";
 const DEFAULT_PROFILE_NAME: &str = "Family";

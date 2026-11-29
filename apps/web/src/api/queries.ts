@@ -17,10 +17,15 @@ export interface WallFilters {
   /** Only the acting profile's favourites. */
   favorite: boolean;
   artist: string | null;
-  tag: string | null;
+  /** Tag labels; a work must carry every one of them. */
+  tags: readonly string[];
+  /** Only works without any tag. */
+  untagged: boolean;
+  /** One section per tag; a work stands under each of its tags, works without tags last. */
+  group: boolean;
 }
 
-export const ALL_WORKS: WallFilters = { sort: "imported", favorite: false, artist: null, tag: null };
+export const ALL_WORKS: WallFilters = { sort: "imported", favorite: false, artist: null, tags: [], untagged: false, group: false };
 
 const WALL_PREFIX = ["artworks", "wall"] as const;
 
@@ -28,7 +33,8 @@ export const queryKeys = {
   library: ["library"] as const,
   profiles: ["profiles"] as const,
   walls: WALL_PREFIX,
-  wall: (filters: WallFilters) => [...WALL_PREFIX, filters.sort, filters.favorite, filters.artist, filters.tag] as const,
+  /** The filters are the last part of the key, so a cached wall can be asked what it shows. */
+  wall: (filters: WallFilters) => [...WALL_PREFIX, filters] as const,
   artwork: (id: string) => ["artworks", "detail", id] as const,
   tags: ["tags"] as const,
   trash: ["trash"] as const,
@@ -98,7 +104,9 @@ export function useWall(filters: WallFilters = ALL_WORKS) {
           ...(filters.sort === "created" ? { sort: "created" as const } : {}),
           ...(filters.favorite ? { favorite: true } : {}),
           ...(filters.artist ? { artist: filters.artist } : {}),
-          ...(filters.tag ? { tag: filters.tag } : {}),
+          ...(filters.tags.length > 0 ? { tag: [...filters.tags] } : {}),
+          ...(filters.untagged ? { untagged: true } : {}),
+          ...(filters.group ? { group: "tag" as const } : {}),
           ...(pageParam ? { cursor: pageParam } : {}),
         },
         signal,
@@ -158,6 +166,8 @@ export function summaryOf(detail: ArtworkDetail): ArtworkSummary {
     page_count: detail.pages.length,
     state: detail.state,
     title: detail.title,
+    tag_ids: detail.tags.map((tag) => tag.id),
+    group_tag: null,
   };
 }
 
@@ -189,8 +199,19 @@ export function refreshStaleWalls(client: QueryClient): void {
 export function applyDetail(client: QueryClient, detail: ArtworkDetail): void {
   client.setQueryData(queryKeys.artwork(detail.id), detail);
   const summary = summaryOf(detail);
-  mapWalls(client, (items) => items.map((item) => (item.id === detail.id ? summary : item)));
+  // On a wall grouped by tag the work keeps the section it stands in until the wall is fetched again.
+  mapWalls(client, (items) => items.map((item) => (item.id === detail.id ? { ...summary, group_tag: item.group_tag } : item)));
   markWallsStale();
+}
+
+/** After tags changed on many works, or a tag itself changed: everything that shows tags is fetched again. */
+export function refreshAfterTagChange(client: QueryClient): Promise<void> {
+  wallsStale = false;
+  return Promise.all([
+    client.invalidateQueries({ queryKey: queryKeys.tags }),
+    // Walls and the cached records of single works.
+    client.invalidateQueries({ queryKey: ["artworks"] }),
+  ]).then(() => undefined);
 }
 
 /** Takes a work off every cached wall (it went to the trash). */
@@ -202,11 +223,13 @@ export function removeFromWalls(client: QueryClient, artworkId: string): void {
 export function addToWall(client: QueryClient, detail: ArtworkDetail): void {
   client.setQueryData(queryKeys.artwork(detail.id), detail);
   for (const [key, data] of client.getQueriesData<WallData>({ queryKey: WALL_PREFIX })) {
-    const [, , sort, favorite, artist, tag] = key;
+    const shows = key[2] as WallFilters | undefined;
     const first = data?.pages[0];
-    if (!data || !first) continue;
-    // A new work has no date, no tags and is nobody's favourite: it tops only the plain import-order walls.
-    if (sort !== "imported" || favorite !== false || tag !== null || (artist !== null && artist !== detail.artist_id)) continue;
+    if (!data || !first || !shows) continue;
+    // A new work has no date, no tags and is nobody's favourite: it tops only the import-order walls
+    // that are not narrowed by a tag. (Grouped by tag, it belongs at the far end instead.)
+    if (shows.sort !== "imported" || shows.favorite || shows.tags.length > 0 || shows.group) continue;
+    if (shows.artist !== null && shows.artist !== detail.artist_id) continue;
     if (data.pages.some((page) => page.items.some((item) => item.id === detail.id))) continue;
     client.setQueryData<WallData>(key, {
       ...data,

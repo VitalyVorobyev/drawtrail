@@ -11,6 +11,16 @@ export const WALL_GAP = 6;
 /** Ask for the next page when this many rows are left below the screen. */
 const ROWS_AHEAD = 6;
 
+/** Picking works, as the page tells a wall. Places are counted across every wall of the page. */
+export interface WallPicking {
+  /** Select mode is on. */
+  active: boolean;
+  ids: ReadonlySet<string>;
+  onPick: (index: number, range: boolean) => void;
+  /** Starts select mode from a long press. Left out where nothing may be changed. */
+  onLongPress?: ((index: number) => void) | undefined;
+}
+
 export interface WallProps {
   works: readonly ArtworkSummary[];
   /** The wall's filters as a query string, carried into each work's address. */
@@ -21,6 +31,9 @@ export interface WallProps {
   hasMore: boolean;
   /** Called when the visible rows get near the end of what is loaded. */
   onNearEnd: () => void;
+  picking?: WallPicking | undefined;
+  /** Where this wall's first work stands among all the works the page shows. */
+  indexOffset?: number;
 }
 
 /**
@@ -30,7 +43,7 @@ export interface WallProps {
  * arrive, and only the rows near the screen are in the document, so a wall of thousands
  * costs the same as a wall of dozens.
  */
-export function Wall({ works, search = "", label, hasMore, onNearEnd }: WallProps) {
+export function Wall({ works, search = "", label, hasMore, onNearEnd, picking, indexOffset = 0 }: WallProps) {
   const ref = useRef<HTMLUListElement>(null);
   const { width, top, bottom } = useWallViewport(ref);
 
@@ -60,9 +73,30 @@ export function Wall({ works, search = "", label, hasMore, onNearEnd }: WallProp
       {layout.rows.slice(start, end).flatMap((row) =>
         row.tiles.map((tile) => {
           const work = works[tile.index];
-          return work ? (
-            <Tile key={work.id} work={work} search={search} left={tile.left} top={row.top} width={tile.width} height={row.height} />
-          ) : null;
+          if (!work) return null;
+          const place = indexOffset + tile.index;
+          const onLongPress = picking?.onLongPress;
+          return (
+            <Tile
+              key={work.id}
+              work={work}
+              search={search}
+              left={tile.left}
+              top={row.top}
+              width={tile.width}
+              height={row.height}
+              picking={
+                picking
+                  ? {
+                      active: picking.active,
+                      picked: picking.ids.has(work.id),
+                      onPick: (range) => picking.onPick(place, range),
+                      onLongPress: onLongPress ? () => onLongPress(place) : undefined,
+                    }
+                  : undefined
+              }
+            />
+          );
         }),
       )}
     </ul>

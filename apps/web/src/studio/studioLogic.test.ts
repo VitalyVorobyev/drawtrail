@@ -2,14 +2,16 @@ import { describe, expect, test } from "vitest";
 
 import { audioExtension, canRecord, formatSeconds, pickAudioMime } from "../artwork/recorder";
 import { storyRole } from "../artwork/StoryPanel";
-import { addTag, suggestTags } from "../artwork/TagInput";
+import { addTag } from "../artwork/TagInput";
 import { ALL_WORKS } from "../api/queries";
+import type { WallFilters } from "../api/queries";
 import { syncLine } from "../shell/ReplicaBanner";
 import { t } from "../messages";
 import { artist, parent, replicaLibrary, work } from "../test/harness";
 import { filtersFromSearch, isFiltered, searchFromFilters } from "./filters";
 import { fileKey, isClutter, looksLikeImage, picturesOf } from "./import/files";
-import { splitByKnownDate } from "./StudioPage";
+import { suggestTags } from "../tags/tagLogic";
+import { splitByKnownDate, wallBlocks } from "./StudioPage";
 
 describe("wall filters in the address", () => {
   test("the plain wall has no query string", () => {
@@ -17,20 +19,94 @@ describe("wall filters in the address", () => {
     expect(filtersFromSearch(new URLSearchParams(""))).toEqual(ALL_WORKS);
   });
 
-  test("every filter round-trips, including tags with spaces and other scripts", () => {
-    const filters = { sort: "created", favorite: true, artist: "profile-1", tag: "морской дракон & co" } as const;
+  test("every filter round-trips, including several tags with spaces and other scripts", () => {
+    const filters: WallFilters = {
+      sort: "created",
+      favorite: true,
+      artist: "profile-1",
+      tags: ["морской дракон & co", "comics", "a=b&c"],
+      untagged: false,
+      group: true,
+    };
     const search = searchFromFilters(filters);
     expect(search.startsWith("?")).toBe(true);
     expect(filtersFromSearch(new URLSearchParams(search))).toEqual(filters);
+    expect(new URLSearchParams(search).getAll("tag")).toEqual(filters.tags);
+  });
+
+  test("tags are read in the order given, each once whatever its case, without empty ones", () => {
+    const filters = filtersFromSearch(new URLSearchParams("tag=Dragon&tag=&tag=sea&tag=%20DRAGON%20&tag=sea"));
+    expect(filters.tags).toEqual(["Dragon", "sea"]);
+    expect(searchFromFilters(filters)).toBe("?tag=Dragon&tag=sea");
+  });
+
+  test("a single tag still reads as before", () => {
+    expect(filtersFromSearch(new URLSearchParams("sort=made&tag=dragon"))).toEqual({ ...ALL_WORKS, sort: "created", tags: ["dragon"] });
+  });
+
+  test("without tags and with a tag cannot both hold: without tags wins", () => {
+    const filters = filtersFromSearch(new URLSearchParams("untagged=1&tag=dragon"));
+    expect(filters).toEqual({ ...ALL_WORKS, untagged: true });
+    expect(searchFromFilters({ ...ALL_WORKS, untagged: true, tags: ["dragon"] })).toBe("?untagged=1");
   });
 
   test("unknown values fall back to the defaults", () => {
-    expect(filtersFromSearch(new URLSearchParams("sort=sideways&fav=yes&tag="))).toEqual(ALL_WORKS);
+    expect(filtersFromSearch(new URLSearchParams("sort=sideways&fav=yes&tag=&untagged=true&group=artist"))).toEqual(ALL_WORKS);
   });
 
-  test("sorting alone is not a filter", () => {
-    expect(isFiltered({ ...ALL_WORKS, sort: "created" })).toBe(false);
-    expect(isFiltered({ ...ALL_WORKS, tag: "dragon" })).toBe(true);
+  test("sorting and grouping are not filters", () => {
+    expect(isFiltered({ ...ALL_WORKS, sort: "created", group: true })).toBe(false);
+    expect(isFiltered({ ...ALL_WORKS, tags: ["dragon"] })).toBe(true);
+    expect(isFiltered({ ...ALL_WORKS, untagged: true })).toBe(true);
+  });
+});
+
+describe("the wall in blocks", () => {
+  const under = (id: string, tag: string | null) =>
+    work(id, { group_tag: tag === null ? null : { id: `tag-${tag}`, label: tag, color: tag === "sea" ? "teal" : null } });
+  const shape = (blocks: ReturnType<typeof wallBlocks>) =>
+    blocks.map((block) => [block.heading?.title ?? null, block.offset, block.works.map((item) => item.id).join("")]);
+
+  test("plain: one block without a heading", () => {
+    expect(shape(wallBlocks([work("a"), work("b")], ALL_WORKS))).toEqual([[null, 0, "ab"]]);
+    expect(wallBlocks([], ALL_WORKS)).toEqual([]);
+  });
+
+  test("grouped by tag: a section per tag in the order sent, a work under each of its tags, the untagged last", () => {
+    const rows = [under("a", "dragon"), under("b", "dragon"), under("a", "sea"), under("c", "sea"), under("d", null)];
+    const blocks = wallBlocks(rows, { sort: "imported", group: true });
+    expect(shape(blocks)).toEqual([
+      ["dragon", 0, "ab"],
+      ["sea", 2, "ac"],
+      [t("wall.untagged.title"), 4, "d"],
+    ]);
+    expect(blocks[1]?.heading?.tag).toEqual({ id: "tag-sea", label: "sea", color: "teal" });
+    expect(blocks[2]?.heading?.tag).toBeNull();
+    expect(new Set(blocks.map((block) => block.key)).size).toBe(3);
+  });
+
+  test("grouped: a later page that continues a group joins its section", () => {
+    const first = [under("a", "dragon"), under("b", "dragon")];
+    const more = [under("c", "dragon"), under("d", "sea")];
+    expect(shape(wallBlocks([...first, ...more], { sort: "created", group: true }))).toEqual([
+      ["dragon", 0, "abc"],
+      ["sea", 3, "d"],
+    ]);
+  });
+
+  test("grouped at 2,000 works over 40 tags: every row lands in a section, positions run on", () => {
+    const rows = Array.from({ length: 2000 }, (_, index) => under(`w${index}`, `tag ${String(Math.floor(index / 50)).padStart(2, "0")}`));
+    const blocks = wallBlocks(rows, { sort: "imported", group: true });
+    expect(blocks).toHaveLength(40);
+    expect(blocks.every((block, index) => block.offset === index * 50 && block.works.length === 50)).toBe(true);
+  });
+
+  test("by date made: dated works, then the undated ones under their heading", () => {
+    const works = [work("a", { created_date: { precision: "year", value: "2025" } }), work("b"), work("c")];
+    expect(shape(wallBlocks(works, { sort: "created", group: false }))).toEqual([
+      [null, 0, "a"],
+      [t("wall.undated.title"), 1, "bc"],
+    ]);
   });
 });
 
@@ -131,9 +207,10 @@ describe("tags", () => {
       { label: "Dragonfly", artwork_count: 4 },
       { label: "comic", artwork_count: 4 },
     ];
-    expect(suggestTags(known, ["dragon"], "")).toEqual(["comic", "Dragonfly", "robot"]);
-    expect(suggestTags(known, [], "DRAG")).toEqual(["dragon", "Dragonfly"]);
-    expect(suggestTags(known, [], "", 1)).toEqual(["dragon"]);
+    const labels = (tags: readonly { label: string }[]) => tags.map((tag) => tag.label);
+    expect(labels(suggestTags(known, ["dragon"], ""))).toEqual(["comic", "Dragonfly", "robot"]);
+    expect(labels(suggestTags(known, [], "DRAG"))).toEqual(["dragon", "Dragonfly"]);
+    expect(labels(suggestTags(known, [], "", 1))).toEqual(["dragon"]);
   });
 });
 

@@ -10,6 +10,7 @@ import { AppShell } from "./shell/AppShell";
 import { ImportProvider } from "./studio/import/ImportProvider";
 import { StudioPage } from "./studio/StudioPage";
 import { TrashPage } from "./studio/TrashPage";
+import { TagsPage } from "./tags/TagsPage";
 import { Toaster } from "./ui/Toaster";
 import { ArtworkViewer } from "./viewer/ArtworkViewer";
 
@@ -41,6 +42,7 @@ export function AppRoutes() {
               <Route path="works/:id" element={<ArtworkViewer />} />
             </Route>
             <Route path={paths.trash} element={<TrashPage />} />
+            <Route path={paths.tags} element={<TagsPage />} />
             {/* The app is the Studio for now: any other address leads back to it. */}
             <Route path="*" element={<Navigate to={paths.studio} replace />} />
           </Route>

@@ -12,7 +12,7 @@ use utoipa::{IntoParams, ToSchema};
 use super::{
     ActingProfile,
     artworks::{ArtworkDetail, ArtworkList, ArtworkSort, Selection, load_artwork, select_artworks},
-    existing_artwork, forbidden, json_body, profiles, tags,
+    existing_artwork, forbidden, json_body, profiles,
 };
 use crate::{
     error::{ApiError, ErrorBody},
@@ -20,8 +20,12 @@ use crate::{
 };
 
 /// What emptying the trash deletes, children before parents: every reference is a foreign key.
-const EMPTY_TRASH: [&str; 8] = [
+const EMPTY_TRASH: [&str; 9] = [
     "DELETE FROM favorite WHERE artwork_id IN (SELECT id FROM artwork WHERE trashed_at IS NOT NULL)",
+    // The tags themselves stay, also the ones nothing carries any more: they are the
+    // family's vocabulary, and only deleting a tag removes it.
+    "UPDATE tag SET cover_artwork_id = NULL \
+     WHERE cover_artwork_id IN (SELECT id FROM artwork WHERE trashed_at IS NOT NULL)",
     "DELETE FROM artwork_tag \
      WHERE artwork_id IN (SELECT id FROM artwork WHERE trashed_at IS NOT NULL)",
     "DELETE FROM comment WHERE artwork_id IN (SELECT id FROM artwork WHERE trashed_at IS NOT NULL)",
@@ -149,7 +153,9 @@ pub async fn list_trash(
         trashed: true,
         artist: None,
         favorites_only: false,
-        tag_key: None,
+        tag_keys: Vec::new(),
+        untagged: false,
+        group_by_tag: false,
         sort: ArtworkSort::Imported,
         cursor: query.cursor,
         limit: query.limit,
@@ -198,7 +204,6 @@ pub async fn empty_trash(
         .execute(&mut *tx)
         .await?
         .rows_affected();
-    tags::delete_unused_tags(&mut tx).await?;
 
     // A file goes only when no artwork, in or out of the trash, refers to it. The trash is
     // empty now, so that means: no asset row at all.

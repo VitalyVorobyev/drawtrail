@@ -1,16 +1,17 @@
 # Product concept
 
-DrawTrail is a young artist's studio and lore book, backed by a family archive. He keeps his work in it, builds the worlds and characters that run through that work, and stages exhibitions for the family. A parent helps, takes part and looks after the backups.
+DrawTrail is a young artist's studio, backed by a family archive. He keeps his work in it, tells its stories, and sorts it his own way with tags. A parent helps, takes part and looks after the backups.
 
-The archive must be trustworthy for a decade. The creative layer is why anyone opens it.
+The archive must be trustworthy for a decade. Being his own place for his work is why anyone opens it.
 
-Why the concept looks like this: [CONCEPT_REVIEW.md](CONCEPT_REVIEW.md).
+**Where this stands.** The product is the Studio, with tags as its way of grouping. The first concept also had two more spaces, Worlds (a lore book) and Exhibitions (shows for the family). They are on hold and are not designed: what they should be will be decided from how the family actually uses the Studio. A short note of the idea is [below](#on-hold-worlds-and-exhibitions).
+
+Why the first concept looked the way it did: [CONCEPT_REVIEW.md](CONCEPT_REVIEW.md).
 
 ## People
 
 - **The artist** — 10–13, reads and types independently, draws on paper and digitally. Owner of his library. Uses the Mac mini and an iPad.
-- **A parent** — co-creator and helper. Captures the paper backlog, comments, sets up exhibitions on the TV, owns backups. May have an artist profile of their own.
-- **Relatives** — later, invited to view an exhibition. Never editors.
+- **A parent** — co-creator and helper. Captures the paper backlog, comments, sorts with him, owns backups. May have an artist profile of their own.
 
 ## Principles
 
@@ -20,12 +21,10 @@ Why the concept looks like this: [CONCEPT_REVIEW.md](CONCEPT_REVIEW.md).
 - **Originals are sacred.** Imported bytes are never changed. Every correction can be redone.
 - **Paper and digital are equal.**
 - **Private.** No account, no internet, no third party. Ever, unless explicitly agreed.
-- **Nothing is scored.** No ratings, streaks, badges or rankings. No machine judgement of talent, mood or development.
-- **Fun comes from making things**, not from rewards: a character page that grows, a show that opens.
+- **Nothing is scored.** No ratings, streaks, badges or rankings. No machine judgement of talent, mood or development. A number next to a tag says how many drawings carry it and nothing more.
+- **Fun comes from making things**, not from rewards.
 
-## Three spaces
-
-### Studio
+## The Studio
 
 His wall: every work, newest first, as a dense grid of drawings.
 
@@ -33,40 +32,42 @@ His wall: every work, newest first, as a dense grid of drawings.
 - A work has one or more pages: a single sheet, both sides, a sketchbook, a comic.
 - Straighten and crop; the original photo stays.
 - Attach the native project file and a time-lapse to a digital work.
-- Title, approximate date ("summer 2024", "2023", "unknown"), medium, tags, where the paper original is kept.
+- Title, approximate date ("summer 2024", "2023", "unknown"), medium, where the paper original is kept.
 - Favourites, per profile.
 - Story of the work, typed or recorded. Parent comments beside it, separate.
-- Series: an ordered run of works.
 - Trash with undo.
 
-### Worlds
+### Tags
 
-His lore book.
+Tags are how the family filters and groups the drawings. They are flat and free: no fixed categories, no hierarchy. The family decides what a tag means: a character, a technique, "school", "comics".
 
-- Pages for characters, places, worlds and things. A world contains characters and places.
-- A page shows a portrait he picks, a short description, his notes or recorded lore, reference sheets, and every work it appears in, in time order.
-- Tagging a work with who and what appears in it is quick, from the work itself.
-- Links between works: redraw of, continues, inspired by.
-- A character's page shows how he drew it at 8, at 10, at 12. That is the growth view. It makes no claims; it shows the drawings.
+- Put tags on one drawing from its page, or on many at once: select drawings on the wall, then choose tags.
+- Narrow the wall to the drawings that carry several tags at once, or to the ones without any.
+- Group the wall by tag: a section per tag, a drawing under each of its tags.
+- A page of all tags, each a card with a cover, a colour and its number of drawings; a card opens the wall narrowed to that tag.
+- Rename a tag, give it a colour and a cover, merge two tags that mean the same, delete a tag. None of this ever deletes a drawing.
 
-### Exhibitions
-
-- He picks works, orders them, gives the show a title and an introduction.
-- Each piece can have wall text and a recorded audio guide.
-- Presentation mode: full-screen, made for the TV, driven from a phone or keyboard.
-- An exhibition can be exported as a PDF or a self-contained folder to give to grandparents.
+Tags are also the practical stand-in for what the spaces on hold were meant to do: a tag per character or per series already gathers its drawings in one place.
 
 ## Journeys
 
 1. **Capture.** He or a parent photographs a drawing, adjusts four corners if needed, saves. Under ten seconds; nothing else is required.
 2. **Backlog.** A parent imports a folder of two hundred old photos. They land as works with unknown dates, ready to be sorted together. Sorting the old pile together is itself the shared activity.
-3. **Lore.** He opens a character, sees every appearance, adds a note about its backstory, marks one drawing as the reference sheet.
-4. **Show.** He builds an exhibition of twelve works, records the guide, and runs opening night from the sofa.
-5. **Safety.** A parent exports the library, restores it on another machine, and everything is there.
+3. **Sorting.** They select a run of drawings on the wall and tag them; later he opens "dragons" and sees every one.
+4. **Safety.** A parent exports the library, restores it on another machine, and everything is there.
+
+## On hold: Worlds and Exhibitions
+
+Kept as ideas, not as plans. Neither has a design, a data model or a date.
+
+- **Worlds** — pages for his characters, places and worlds, each gathering the drawings it appears in over the years.
+- **Exhibitions** — shows he puts together and presents to the family on the TV.
+
+They come back, in whatever shape, only after the family has used the Studio and it is clear what tags do not cover.
 
 ## Milestone scope
 
-See [ROADMAP.md](ROADMAP.md). In short: M0 skeleton, M1 Studio with backup, M2 Worlds, M3 Exhibitions, M4 rediscovery and hardening, M5 optional extras.
+See [ROADMAP.md](ROADMAP.md).
 
 ## Not in scope
 
@@ -80,6 +81,5 @@ See [ROADMAP.md](ROADMAP.md). In short: M0 skeleton, M1 Studio with backup, M2 W
 ## How we know it works
 
 - He opens it on his own, and adds work without being asked.
-- A character or world page exists that he is proud to show.
-- An exhibition has been presented to the family.
+- He finds a drawing he is looking for, by a tag he made.
 - A restore drill has passed on a second machine.

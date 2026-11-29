@@ -2,15 +2,15 @@
 
 Each milestone is a vertical slice the family can use. Tickets are in [BACKLOG.md](BACKLOG.md). A milestone is not started until the previous one is in daily use.
 
+The direction for now: the Studio, with tags, is the product. What comes after it is decided from real use, not from this page.
+
 | | Milestone | What he gets | State |
 |---|---|---|---|
 | — | Workspace | Docs, ADRs, toolchain skeleton | Done 2026-11-29 |
-| M0 | Skeleton | A wall with his first imported drawings | Next |
-| M1 | Studio | A place for all his work, old and new, safely backed up | |
-| M2 | Worlds | Pages for his characters, places and worlds | |
-| M3 | Exhibitions | Shows he curates and presents on the TV | |
-| M4 | Rediscovery and hardening | Search, then-and-now, unattended backups | |
-| M5 | Optional | Decided separately | |
+| M0 | Skeleton | A wall with his first imported drawings | Built; a few tickets left |
+| M1 | Studio | A place for all his work, old and new, sorted with his own tags, safely backed up | Built; not yet installed on the family's machines or tried on their devices |
+| — | Worlds, Exhibitions | Ideas only | On hold, not designed |
+| — | Rediscovery and hardening | Search, then-and-now, unattended backups | Later, after real use |
 
 ## M0 — Skeleton
 
@@ -26,7 +26,8 @@ Each milestone is a vertical slice the family can use. Tickets are in [BACKLOG.m
 - Phone capture; four-corner straighten and crop; originals untouched.
 - Batch import of the backlog; duplicates flagged, not merged.
 - Multi-page works.
-- Title, approximate date, medium, tags, where the paper is kept.
+- Title, approximate date, medium, where the paper is kept.
+- Tags: on one drawing or on many at once; filter by several, group the wall by tag, a page of all tags; rename, colour, cover, merge, delete.
 - Favourites per profile; stories as text and audio; parent comments.
 - Profiles and the profile picker; trash with undo.
 - Export and restore.
@@ -38,40 +39,31 @@ Each milestone is a vertical slice the family can use. Tickets are in [BACKLOG.m
 - He uses it for new paper and digital work without help.
 - A capture takes under ten seconds and needs no typing.
 - The existing backlog is imported.
-- An export restored on a second machine shows every work, page, story and favourite, and every original compares equal.
+- He and a parent have sorted part of the backlog with tags, and he finds drawings by them.
+- An export restored on a second machine shows every work, page, story, favourite and tag, and every original compares equal.
 - An interrupted batch import can be re-run with no loss and no duplicates.
 
-## M2 — Worlds
+## On hold: Worlds and Exhibitions
 
-- Characters, places, worlds and things, with portrait, summary and notes.
-- Mark who and what appears in a work; mark reference sheets.
-- Entity page: every appearance in time order.
-- Series; links between works (redraw of, continues, inspired by).
+The first concept planned two more spaces as milestones M2 and M3. They are on hold. There is no design, no data model and no promise of scope or order.
 
-**Done when:** he has created at least one world with characters on his own initiative, and a character page shows its history across years.
+- **Worlds**: pages for characters, places and worlds that gather the drawings they appear in.
+- **Exhibitions**: shows he curates and presents to the family.
 
-## M3 — Exhibitions
+They are to be designed from real use: once the family has lived with the Studio and its tags, what is missing will be clearer than it can be on paper. Until then a tag per character or per series is the grouping tool.
 
-- Create, order, title; wall text and audio guide per piece.
-- Presentation mode for the TV, driven from a phone or keyboard.
-- Export a show as PDF or a self-contained folder.
+## Later, after real use
 
-**Done when:** a family opening night has been run from the TV, and one show has been handed to a relative as an export.
+Not scheduled. Candidates, to be weighed against what the family asks for:
 
-## M4 — Rediscovery and hardening
-
-- Search across titles, stories, tags and lore.
+- Search across titles, stories and tags.
 - Timeline by year and age; then-and-now side by side.
 - Integrity report for primary and replica.
 - Upload queue for captures made away from home.
 
-**Done when:** the replica has synced unattended for a month and a restore from it passes; a capture made outside the house arrives on its own after coming home.
-
-## M5 — Optional, each needs explicit agreement
+## Optional, each needs explicit agreement
 
 - Local-only suggestions: tags, similar works, duplicate candidates. Never generative edits.
-- Read-only exhibition access for relatives.
-- Printed books; QR codes that play the audio guide.
 - A second language for the interface.
 
 ## Not planned

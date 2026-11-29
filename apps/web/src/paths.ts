@@ -4,6 +4,7 @@ export const paths = {
   /** `search` carries the wall's filters along, so previous and next follow the wall as it was. */
   work: (id: string, search = "") => `/works/${encodeURIComponent(id)}${search}`,
   trash: "/trash",
+  tags: "/tags",
 } as const;
 
 /** Where the original bytes of a file are served. */

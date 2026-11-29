@@ -935,7 +935,8 @@ async fn tags_are_set_by_label_counted_and_filter_the_wall() {
     );
     assert_eq!(listed(&state, "/api/artworks?tag=", None).await.len(), 2);
 
-    // The set is replaced as a whole. A kept tag keeps who added it; an unused tag disappears.
+    // The set is replaced as a whole. A kept tag keeps who added it; a tag nothing carries
+    // any more stays in the list until it is deleted.
     let replaced = put(
         &state,
         &tags(&first),
@@ -954,7 +955,9 @@ async fn tags_are_set_by_label_counted_and_filter_the_wall() {
         .iter()
         .map(|tag| tag["label"].as_str().unwrap())
         .collect();
-    assert_eq!(names, ["castle", "Dragons", "night"]);
+    assert_eq!(names, ["castle", "Dragons", "night", "sea"]);
+    assert_eq!(all[3]["artwork_count"], 0);
+    assert_eq!(all[3]["cover"], Value::Null);
 
     // Works in the trash are not counted, but keep their tags for undo.
     delete(&state, &format!("/api/artworks/{second}"))
@@ -1381,14 +1384,17 @@ async fn the_trash_hides_restores_and_is_emptied_by_an_adult_only() {
             .await
             .expect_error(StatusCode::NOT_FOUND, "not_found");
     }
-    assert_eq!(get(&state, "/api/tags").await.json(), json!([]));
+    // The tag outlives the works that carried it.
+    let tags = get(&state, "/api/tags").await.json();
+    assert_eq!(tags.as_array().unwrap().len(), 1);
+    assert_eq!(tags[0]["label"], "doomed");
+    assert_eq!(tags[0]["artwork_count"], 0);
     for table in [
         "favorite",
         "comment",
         "story",
         "story_revision",
         "artwork_tag",
-        "tag",
     ] {
         let count: i64 = sqlx_count(&state, table).await;
         assert_eq!(count, 0, "{table}");
