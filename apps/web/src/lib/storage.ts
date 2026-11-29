@@ -1,0 +1,24 @@
+/**
+ * Small preferences kept in this browser: who is acting, and the chosen look. Storage can be
+ * unavailable (private mode, blocked site data); the app works without it.
+ */
+
+export const PROFILE_KEY = "drawtrail.profile";
+export const THEME_KEY = "drawtrail.theme";
+
+export function readStored(key: string): string | null {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+export function writeStored(key: string, value: string | null): void {
+  try {
+    if (value === null) window.localStorage.removeItem(key);
+    else window.localStorage.setItem(key, value);
+  } catch {
+    // Not remembered; nothing else depends on it.
+  }
+}

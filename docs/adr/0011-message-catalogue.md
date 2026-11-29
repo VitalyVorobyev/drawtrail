@@ -17,5 +17,5 @@ The interface starts in English. A second language for the artist is plausible l
 ## Consequences
 
 - Adding a language later is a catalogue and a locale switch, not a refactor.
-- Plurals and interpolation are not handled by the first `t()`; the catalogue format is revisited when the first such message appears.
+- `t(key, { name })` fills `{name}` placeholders (added with the wall, M0-7). Plurals are still not handled: messages are worded so a number reads naturally either way ("Added: 3"). The catalogue format is revisited when a second language is added.
 - Strings inside reused lab-ui components are outside the catalogue and need wrapping where they surface.

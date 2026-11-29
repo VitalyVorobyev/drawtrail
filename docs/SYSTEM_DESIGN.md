@@ -86,6 +86,15 @@ Failure handling:
 - Its own design tokens and components, friendly and image-first. The `@vitavision/ui` look is not used; `@vitavision/stage2d` is, for the viewer and editors (ADR 0005).
 - All user-facing strings come from a message catalogue (ADR 0011).
 - Three top-level spaces: Studio, Worlds, Exhibitions. Presentation mode is a separate full-screen route.
+- Styling is Tailwind CSS 4 over semantic tokens in `src/styles/tokens.css`, the only file with raw colours; light and dark. Server state goes through TanStack Query; routing through react-router (ADR 0004).
+- The wall lays out justified rows from the works' known pixel sizes and keeps only the rows near the screen in the document. The viewer is a child route (`/works/:id`) drawn over the wall, so closing it returns to the same place.
+- The acting profile is chosen on a "who's here?" screen and remembered in the browser's local storage.
+
+Known gaps after M0-8, to be closed by later tickets:
+
+- A wall tile uses the 400 px thumbnail, or the 2000 px preview when the thumbnail would be stretched by more than 1.6× (panoramas, dense screens). A mid-size derivative or a `srcset` from the server would be better than either.
+- Previous / next in the viewer follow the part of the wall that is loaded. A deep link to a work beyond it opens the work but has no neighbours until the wall has paged that far.
+- Import is one work per file, with no duplicate warning and no resume (M1-3).
 
 ## Access and security
 
