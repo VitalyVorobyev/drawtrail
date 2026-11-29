@@ -3456,6 +3456,7 @@
           "page_count",
           "cover",
           "is_favorite",
+          "tag_ids",
           "created_at",
           "trashed_at",
           "group_tag"
@@ -3509,6 +3510,13 @@
           },
           "state": {
             "$ref": "#/components/schemas/ArtworkState"
+          },
+          "tag_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "IDs of the tags the artwork carries."
           },
           "title": {
             "type": [

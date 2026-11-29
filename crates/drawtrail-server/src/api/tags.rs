@@ -191,20 +191,26 @@ pub struct BulkTagsResult {
     pub not_found: Vec<String>,
 }
 
-/// The form under which a label is unique: trimmed and lower-cased, both by Unicode rules.
+/// The form under which a label is unique: tidied and lower-cased, both by Unicode rules.
 pub(crate) fn label_key(label: &str) -> String {
-    label.trim().to_lowercase()
+    tidy_label(label).to_lowercase()
+}
+
+/// A label without space around it and with every run of white space inside it as one
+/// space (Unicode white space), as the web app has always sent them.
+fn tidy_label(label: &str) -> String {
+    label.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// A label as it is stored, with its key. `invalid_request` for `field` when it is empty
 /// or too long. The one rule for every way a label arrives: on a work, in bulk, by renaming.
 fn clean_label(label: &str, field: &'static str) -> Result<(String, String), ApiError> {
-    let label = label.trim();
-    let key = label_key(label);
+    let label = tidy_label(label);
+    let key = label.to_lowercase();
     if key.is_empty() || label.chars().count() > MAX_LABEL_CHARS {
         return Err(ApiError::invalid(field));
     }
-    Ok((key, label.to_owned()))
+    Ok((key, label))
 }
 
 /// Cleaned labels as (key, first spelling given), without repeats.

@@ -94,6 +94,8 @@ pub struct ArtworkSummary {
     pub cover: Option<Cover>,
     /// Whether the acting profile marked it as a favourite.
     pub is_favorite: bool,
+    /// IDs of the tags the artwork carries.
+    pub tag_ids: Vec<String>,
     /// When the artwork entered the library. Never a creation date.
     pub created_at: String,
     /// Set while the artwork is in the trash.
@@ -383,6 +385,7 @@ struct SummaryRow {
     trashed_at: Option<String>,
     page_count: i64,
     is_favorite: bool,
+    tag_ids: String,
     cover_page_id: Option<String>,
     cover_correction: Option<String>,
     cover_sha256: Option<String>,
@@ -441,6 +444,7 @@ impl SummaryRow {
             page_count: u32::try_from(self.page_count).unwrap_or(0),
             cover,
             is_favorite: self.is_favorite,
+            tag_ids: serde_json::from_str(&self.tag_ids).map_err(|_| corrupt("tag_ids"))?,
             id: self.id,
             title: self.title,
             artist_id: self.artist_id,
@@ -538,6 +542,8 @@ macro_rules! list_sql {
                     (SELECT COUNT(*) FROM page p WHERE p.artwork_id = a.id) AS page_count, \
                     EXISTS (SELECT 1 FROM favorite f \
                             WHERE f.artwork_id = a.id AND f.profile_id = ?1) AS is_favorite, \
+                    (SELECT json_group_array(l.tag_id) FROM artwork_tag l \
+                     WHERE l.artwork_id = a.id) AS tag_ids, \
                     cp.id AS cover_page_id, cp.correction AS cover_correction, \
                     m.sha256 AS cover_sha256, m.width AS cover_width, m.height AS cover_height, ",
             $group_columns,

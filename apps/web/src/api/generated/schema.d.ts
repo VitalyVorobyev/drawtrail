@@ -673,6 +673,8 @@ export interface components {
             /** Format: int32 */
             page_count: number;
             state: components["schemas"]["ArtworkState"];
+            /** @description IDs of the tags the artwork carries. */
+            tag_ids: string[];
             title: string | null;
             /** @description Set while the artwork is in the trash. */
             trashed_at: string | null;

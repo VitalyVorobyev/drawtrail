@@ -92,6 +92,7 @@ async fn upload_creates_a_one_page_artwork_that_survives_a_restart() {
             "preview_url": format!("/api/media/{hash}/preview?v=1"),
         },
         "is_favorite": false,
+        "tag_ids": [],
         "created_at": created["created_at"],
         "trashed_at": null,
         "group_tag": null,

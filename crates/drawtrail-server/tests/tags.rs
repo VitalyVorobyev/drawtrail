@@ -233,6 +233,9 @@ async fn the_wall_groups_by_tag_with_every_work_under_each_of_its_tags() {
     // A list that is not grouped names no group.
     let plain = get(&state, "/api/artworks").await.json();
     assert_eq!(plain["items"][0]["group_tag"], Value::Null);
+    assert_eq!(plain["items"][0]["tag_ids"], json!([]));
+    assert_eq!(plain["items"][1]["tag_ids"].as_array().unwrap().len(), 1);
+    assert_eq!(plain["items"][2]["tag_ids"].as_array().unwrap().len(), 2);
 
     // By date made inside each group: dated works first, unknown dates last.
     patch(
@@ -321,7 +324,7 @@ async fn tags_are_put_on_and_taken_off_many_works_at_once() {
         Some(&child),
         json!({
             "artwork_ids": [one, two, trashed, UNKNOWN_ID, one],
-            "add": [" COMICS ", "School", "school"],
+            "add": [" COMICS ", "School", "school", "Sea \u{a0}  monster", " sea monster"],
             "remove": ["Old", "never used"],
         }),
     )
@@ -333,7 +336,7 @@ async fn tags_are_put_on_and_taken_off_many_works_at_once() {
     );
 
     let after = detail(&state, &one).await;
-    assert_eq!(labels(&after), ["Comics", "School"]);
+    assert_eq!(labels(&after), ["Comics", "School", "Sea monster"]);
     // The link that was there keeps who made it; the new ones name who acted.
     assert_eq!(after["tags"][0]["source_profile_id"], adult.as_str());
     assert_eq!(
@@ -344,7 +347,10 @@ async fn tags_are_put_on_and_taken_off_many_works_at_once() {
     assert_eq!(after["tags"][1]["source_profile_id"], child.as_str());
     assert_eq!(after["tags"][1]["confirmed"], true);
     assert_eq!(after["updated_by"], child.as_str());
-    assert_eq!(labels(&detail(&state, &two).await), ["Comics", "School"]);
+    assert_eq!(
+        labels(&detail(&state, &two).await),
+        ["Comics", "School", "Sea monster"]
+    );
     // The work in the trash is as it was.
     assert_eq!(labels(&detail(&state, &trashed).await), ["old"]);
 
@@ -352,7 +358,7 @@ async fn tags_are_put_on_and_taken_off_many_works_at_once() {
     assert_eq!(tag_named(&tags, "Comics")["artwork_count"], 2);
     assert_eq!(tag_named(&tags, "School")["artwork_count"], 2);
     assert_eq!(tag_named(&tags, "old")["artwork_count"], 0);
-    assert_eq!(tags.as_array().unwrap().len(), 3);
+    assert_eq!(tags.as_array().unwrap().len(), 4);
 
     // Requests that make no sense change nothing.
     for (body, field) in [
@@ -397,7 +403,10 @@ async fn tags_are_put_on_and_taken_off_many_works_at_once() {
     )
     .await
     .expect_error(StatusCode::CONFLICT, "too_many_tags");
-    assert_eq!(labels(&detail(&state, &one).await), ["Comics", "School"]);
+    assert_eq!(
+        labels(&detail(&state, &one).await),
+        ["Comics", "School", "Sea monster"]
+    );
     let tags = get(&state, "/api/tags").await.json();
     assert!(
         tags.as_array()
