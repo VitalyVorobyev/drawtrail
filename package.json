@@ -14,6 +14,7 @@
     "lint": "oxlint --max-warnings 0",
     "format": "oxfmt",
     "format:check": "oxfmt --check",
+    "api:generate": "cargo run --quiet --locked -p drawtrail-server -- openapi > apps/web/src/api/generated/openapi.json && bun install --cwd tools/api-types --frozen-lockfile && bun run --cwd tools/api-types generate",
     "check": "bun run lint && bun run format:check && bun run typecheck && bun run test && bun run build"
   },
   "devDependencies": {

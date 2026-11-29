@@ -16,7 +16,7 @@ Conventions: one ticket, one concern, one pull request. A ticket that changes a 
 
 | ID | Question | Done when |
 |---|---|---|
-| M0-S1 | How do we decode HEIC on the server, and under what licence? What does iOS Safari actually upload from a file input: HEIC or JPEG? | A note in ADR 0003 with the chosen decoder, tested with a phone on the home network |
+| M0-S1 | What does iOS Safari actually upload from a file input: HEIC or JPEG? Do real iPhone HEIC files (rotated, Display P3) come out right through the `sips` fallback of ADR 0003? | A note in ADR 0003, tested with a phone on the home network |
 | M0-S2 | Can `@vitavision/stage2d` be used with our own look, given that it depends on `@vitavision/ui`? | A zoomable image on a page styled only with DrawTrail tokens; bundle cost noted in ADR 0005 |
 | M1-S1 | Does audio recording work on the phone without HTTPS (file input with capture), or is a secure context required? | Recorded on a real phone; result decides whether M1-9 needs the Tailscale address |
 
@@ -24,16 +24,12 @@ Conventions: one ticket, one concern, one pull request. A ticket that changes a 
 
 | ID | Goal | Done when |
 |---|---|---|
-| M0-1 | Library directory and database: configuration, migrations for `library`, `profile`, `artwork`, `page`, `media_asset`; UUIDv7 IDs; one default profile created at first start | Server starts on an empty directory, creates the library, and reopens it unchanged |
-| M0-2 | Media store: streaming upload to staging, SHA-256, atomic commit to `originals/`, idempotent on repeat | Stored bytes equal source bytes; tests kill the process at each step and the library reopens consistent |
-| M0-3 | Derivatives: thumbnail and preview with correct orientation and sRGB; in-process job queue | Deleting `derived/` and reloading the wall rebuilds everything |
-| M0-4 | API: list and read artworks, upload an image as a new one-page artwork, serve media with range and immutable caching | Endpoints covered by tests using generated images |
-| M0-5 | API contract: OpenAPI generated from Rust types, TypeScript types generated from it, drift check in CI | Changing a Rust response type without regenerating fails CI |
 | M0-6 | Design tokens and app shell: DrawTrail's own colour, type and spacing tokens, light and dark; navigation for the three spaces (two of them empty states) | Shell passes an accessibility check in both themes; no hard-coded colours outside the token file |
 | M0-7 | The wall: virtualised grid of thumbnails that lays out before images load; import by drag-and-drop and file picker with per-file progress and errors | 2,000 generated works scroll smoothly on the iPad |
 | M0-8 | Detail view: full-screen zoom and pan with touch and mouse; previous / next | Pinch-zoom to original pixels on iPad and phone |
 | M0-9 | Server serves the built web app; one command builds a single binary | A fresh checkout builds and runs with the documented commands |
 | M0-10 | End-to-end test: import, restart, verify | Runs in CI with a generated fixture |
+| M0-11 | Derivatives in sRGB: convert embedded colour profiles (for example Display P3 phone photos) when generating thumbnails and previews | A generated wide-gamut fixture yields a derivative with the expected sRGB colours; recipe version bumped |
 
 ## M1 — Studio
 

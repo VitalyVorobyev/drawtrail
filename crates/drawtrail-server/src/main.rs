@@ -1,20 +1,44 @@
-use std::env;
+use std::process::ExitCode;
 
-use drawtrail_server::{DEFAULT_ADDR, app};
+use drawtrail_server::{AppState, Config, app, openapi_json};
 use tokio::net::TcpListener;
 
 #[tokio::main]
-async fn main() -> std::io::Result<()> {
-    let addr = env::var("DRAWTRAIL_ADDR").unwrap_or_else(|_| DEFAULT_ADDR.to_owned());
-    let listener = TcpListener::bind(&addr).await?;
+async fn main() -> ExitCode {
+    match std::env::args().nth(1).as_deref() {
+        None => match serve(Config::from_env()).await {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                eprintln!("drawtrail-server: {err}");
+                ExitCode::FAILURE
+            }
+        },
+        // Prints the OpenAPI document; `bun run api:generate` turns it into TypeScript types.
+        Some("openapi") => {
+            println!("{}", openapi_json());
+            ExitCode::SUCCESS
+        }
+        Some(_) => {
+            eprintln!("usage: drawtrail-server [openapi]");
+            ExitCode::from(2)
+        }
+    }
+}
+
+async fn serve(config: Config) -> Result<(), Box<dyn std::error::Error>> {
+    let state = AppState::open(&config.library_dir).await?;
+    let listener = TcpListener::bind(&config.addr).await?;
     println!(
-        "drawtrail-server listening on http://{}",
-        listener.local_addr()?
+        "drawtrail-server listening on http://{} (library: {})",
+        listener.local_addr()?,
+        config.library_dir.display()
     );
 
-    axum::serve(listener, app())
+    axum::serve(listener, app(state.clone()))
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
         })
-        .await
+        .await?;
+    state.close().await;
+    Ok(())
 }

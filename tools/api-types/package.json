@@ -1,0 +1,14 @@
+{
+  "name": "@drawtrail/api-types",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "Isolated toolchain for generating TypeScript types from the OpenAPI document (ADR 0006). Not a workspace member: openapi-typescript needs the TypeScript 5 compiler API, which TypeScript 7 no longer has.",
+  "scripts": {
+    "generate": "openapi-typescript ../../apps/web/src/api/generated/openapi.json --output ../../apps/web/src/api/generated/schema.d.ts"
+  },
+  "devDependencies": {
+    "openapi-typescript": "7.13.0",
+    "typescript": "5.9.3"
+  }
+}
