@@ -212,6 +212,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["export"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/health": {
         parameters: {
             query?: never;
@@ -414,6 +430,70 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["verify_pin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sync/originals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_originals"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sync/pull": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["pull"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sync/snapshot": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_snapshot"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sync/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_status"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -702,13 +782,14 @@ export interface components {
             /** @description Stable library ID (UUIDv7). Survives export and restore. */
             id: string;
             name: string;
+            replica: components["schemas"]["SyncStatus"] | null;
             role: components["schemas"]["LibraryRole"];
         };
         /**
-         * @description What this server does with the library. Only `primary` exists until ADR 0012 is implemented.
+         * @description What this server does with the library (ADR 0012).
          * @enum {string}
          */
-        LibraryRole: "primary";
+        LibraryRole: "primary" | "replica";
         /** @enum {string} */
         MediaRole: "original" | "render" | "native_source" | "timelapse" | "audio";
         NewComment: {
@@ -830,6 +911,68 @@ export interface components {
             revision: number;
             text: string | null;
             written_at: string;
+        };
+        SyncOriginal: {
+            /** @description SHA-256 of the file, lowercase hex. Fetch it at `/api/media/{sha256}/original`. */
+            sha256: string;
+            /** Format: int64 */
+            size_bytes: number;
+        };
+        SyncOriginals: {
+            /** @description Ordered by hash. */
+            items: components["schemas"]["SyncOriginal"][];
+            /** @description Pass as `after` for the next page; null on the last page. */
+            next_after: string | null;
+            /**
+             * Format: int64
+             * @description Distinct originals in the library.
+             */
+            total: number;
+        };
+        /**
+         * @description How the last finished pull ended.
+         * @enum {string}
+         */
+        SyncOutcome: "never" | "ok" | "failed";
+        /**
+         * @description What a running pull is doing.
+         * @enum {string}
+         */
+        SyncPhase: "listing" | "originals" | "snapshot" | "applying";
+        /** @description A replica's view of its primary. */
+        SyncStatus: {
+            /** @description A pull is running now. */
+            in_progress: boolean;
+            /**
+             * Format: int64
+             * @description Seconds between automatic pulls.
+             */
+            interval_secs: number;
+            /** @description When the last pull started, successful or not. UTC, RFC 3339. */
+            last_attempt_at: string | null;
+            /**
+             * @description Why the last pull failed: `primary_unreachable`, `primary_error`, `original_corrupt`,
+             *     `original_missing`, `snapshot_invalid`, `schema_mismatch` (the primary runs a newer
+             *     version), `library_mismatch` (this copy belongs to another library), `io`, `database`.
+             *     Null after a successful pull.
+             */
+            last_error: string | null;
+            /** @description When this copy last became equal to the primary. UTC, RFC 3339. */
+            last_sync_at: string | null;
+            /** @description How the last finished pull ended. */
+            last_sync_status: components["schemas"]["SyncOutcome"];
+            /**
+             * Format: int64
+             * @description Originals the primary has.
+             */
+            originals_expected: number;
+            /**
+             * Format: int64
+             * @description Originals this copy holds, of the ones the primary has.
+             */
+            originals_present: number;
+            phase: components["schemas"]["SyncPhase"] | null;
+            primary_url: string;
         };
         /** @description A tag with the number of artworks (outside the trash) that carry it. */
         TagCount: {
@@ -1839,6 +1982,60 @@ export interface operations {
             };
         };
     };
+    export: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Acting profile ID, for a plain download link, which cannot send the header.
+                 *     Takes precedence over `X-Drawtrail-Profile`.
+                 */
+                profile?: string;
+            };
+            header?: {
+                /** @description Acting profile ID; must be an adult */
+                "X-Drawtrail-Profile"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A ZIP with `manifest.json` and `originals/<sha256>`: everything needed to restore the library. PIN hashes are not included. A download that breaks off is not a valid archive */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/zip": components["schemas"]["FileBytes"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `adult_required` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     health: {
         parameters: {
             query?: never;
@@ -2665,6 +2862,153 @@ export interface operations {
                 };
             };
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_originals: {
+        parameters: {
+            query?: {
+                /** @description `next_after` of the previous page: only hashes greater than this are returned. */
+                after?: string;
+                /** @description Page size, 1 to 5000. Default 1000. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Every distinct file the library refers to, a page at a time */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SyncOriginals"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    pull: {
+        parameters: {
+            query?: {
+                /** @description `true` answers only when the pull has finished, with its outcome. */
+                wait?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description With `wait=true`: the pull has finished; `last_sync_status` and `last_error` say how */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SyncStatus"];
+                };
+            };
+            /** @description A pull is running (started now, or already under way) */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SyncStatus"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `not_a_replica`: this server is the primary */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_snapshot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A consistent copy of the database as one SQLite file, taken at the moment of the request. Includes PIN hashes: it is for a replica, not for export */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.sqlite3": components["schemas"]["FileBytes"];
+                };
+            };
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description This replica's view of its primary */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SyncStatus"];
+                };
+            };
+            /** @description `not_a_replica`: this server is the primary */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

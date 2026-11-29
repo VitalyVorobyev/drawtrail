@@ -276,6 +276,195 @@ pub fn original_path(dir: &TempDir, sha256: &str) -> PathBuf {
         .join(sha256)
 }
 
+/// Fills a library with at least one row in every table: three profiles (one with a PIN),
+/// a two-page work with a correction recipe, a project file, a time-lapse and a recording,
+/// a story with an earlier version, a comment, favourites, tags, a work in the trash that
+/// shares its file with another, and a work with an approximate date.
+pub async fn populate(state: &AppState) {
+    use serde_json::json;
+    let ok = StatusCode::OK;
+    let created = StatusCode::CREATED;
+    let adult = default_profile(state).await;
+    let child = add_profile(state, "Generated Artist", "child").await;
+    let parent = add_profile(state, "Generated Parent", "adult").await;
+    call(
+        state,
+        Method::PUT,
+        &format!("/api/profiles/{adult}/pin"),
+        None,
+        Some(json!({ "pin": "2468" })),
+    )
+    .await
+    .expect(ok);
+
+    let first_bytes = png(200, 100);
+    let first = upload_as(state, &child, "dragon.png", &first_bytes)
+        .await
+        .expect(created);
+    let first_id = id(&first);
+    let work = format!("/api/artworks/{first_id}");
+    call(
+        state,
+        Method::PATCH,
+        &work,
+        Some(&child),
+        Some(json!({
+            "title": "Generated dragon",
+            "medium": "pencil",
+            "created_date": { "value": "2024-07", "precision": "month" },
+            "physical_location": "blue folder",
+        })),
+    )
+    .await
+    .expect(ok);
+    post_file(
+        state,
+        &format!("{work}/pages"),
+        &[("label", "back")],
+        "b.png",
+        &png(90, 120),
+    )
+    .await
+    .expect(created);
+    let page = id(&first["pages"][0]);
+    call(
+        state,
+        Method::PUT,
+        &format!("/api/pages/{page}/correction"),
+        Some(&parent),
+        Some(json!({ "corners": [[50, 20], [150, 20], [150, 80], [50, 80]], "quarter_turns": 1 })),
+    )
+    .await
+    .expect(ok);
+
+    let assets = format!("{work}/assets");
+    let mut project = b"generated project file ".to_vec();
+    project.extend_from_slice(&[3; 5000]);
+    post_file(
+        state,
+        &assets,
+        &[("role", "native_source")],
+        "p.bin",
+        &project,
+    )
+    .await
+    .expect(created);
+    let mut video = b"\0\0\0\x18ftypisom\0\0\x02\0isomiso2".to_vec();
+    video.extend_from_slice(&[7; 200]);
+    post_file(state, &assets, &[("role", "timelapse")], "t.mp4", &video)
+        .await
+        .expect(created);
+    let audio = post_file(state, &assets, &[("role", "audio")], "s.wav", &wav(1))
+        .await
+        .expect(created);
+
+    let story = format!("{work}/story");
+    for body in [
+        json!({ "text": "A generated dragon guards a generated lighthouse." }),
+        json!({ "text": "It guards the lighthouse at night.", "audio_asset_id": audio["id"] }),
+    ] {
+        call(state, Method::PUT, &story, Some(&child), Some(body))
+            .await
+            .expect(ok);
+    }
+    call(
+        state,
+        Method::POST,
+        &format!("{work}/comments"),
+        Some(&parent),
+        Some(json!({ "text": "A generated remark." })),
+    )
+    .await
+    .expect(created);
+    for profile in [&child, &adult] {
+        let reply = call(
+            state,
+            Method::PUT,
+            &format!("{work}/favorite"),
+            Some(profile),
+            None,
+        )
+        .await;
+        assert!(reply.status.is_success(), "{:?}", reply.status);
+    }
+    call(
+        state,
+        Method::PUT,
+        &format!("{work}/tags"),
+        Some(&child),
+        Some(json!({ "labels": ["Dragons", "sea"] })),
+    )
+    .await
+    .expect(ok);
+
+    // The same bytes as the first work, in the trash.
+    let twin = upload_as(state, &parent, "again.png", &first_bytes)
+        .await
+        .expect(created);
+    call(
+        state,
+        Method::DELETE,
+        &format!("/api/artworks/{}", id(&twin)),
+        None,
+        None,
+    )
+    .await
+    .expect(ok);
+
+    let third = upload_as(state, &child, "sketch.jpg", &jpeg_rotated(80, 60))
+        .await
+        .expect(created);
+    call(
+        state,
+        Method::PATCH,
+        &format!("/api/artworks/{}", id(&third)),
+        Some(&child),
+        Some(json!({ "created_date": { "value": "2023", "precision": "year" }, "state": "in_progress" })),
+    )
+    .await
+    .expect(ok);
+    state.derivatives.idle().await;
+}
+
+/// Every row of every table of the library in `dir`, read straight from its database.
+pub async fn table_rows(
+    dir: &Path,
+) -> std::collections::BTreeMap<String, Vec<drawtrail_server::dump::Row>> {
+    let pool = drawtrail_server::db::open_read_only(&dir.join("drawtrail.sqlite"))
+        .await
+        .unwrap();
+    let mut connection = pool.acquire().await.unwrap();
+    let mut tables = drawtrail_server::dump::all_tables(&mut connection)
+        .await
+        .unwrap();
+    tables.insert(
+        "library".to_owned(),
+        drawtrail_server::dump::rows(&mut connection, "library")
+            .await
+            .unwrap(),
+    );
+    drop(connection);
+    pool.close().await;
+    tables
+}
+
+/// Every original of the library in `dir`: hash (the file name) to bytes.
+pub fn originals(dir: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {
+    let root = dir.join("originals");
+    if !root.exists() {
+        return std::collections::BTreeMap::new();
+    }
+    files_under(&root)
+        .into_iter()
+        .map(|path| {
+            (
+                path.file_name().unwrap().to_str().unwrap().to_owned(),
+                std::fs::read(&path).unwrap(),
+            )
+        })
+        .collect()
+}
+
 pub fn decoded_size(bytes: &[u8]) -> (u32, u32) {
     let image = image::load_from_memory(bytes).unwrap();
     (image.width(), image.height())

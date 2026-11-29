@@ -5,7 +5,7 @@ use std::{io, path::Path, sync::Arc};
 use sqlx::SqlitePool;
 use tokio::sync::RwLock;
 
-use crate::{db, derivatives::Derivatives, media::MediaStore};
+use crate::{config::Role, db, derivatives::Derivatives, media::MediaStore, sync::Replica};
 
 /// File name of the database inside the library directory.
 pub const DATABASE_FILE: &str = "drawtrail.sqlite";
@@ -19,6 +19,8 @@ pub struct AppState {
     /// file until its row exists; emptying the trash holds it exclusively while it decides
     /// which files nothing refers to and removes them.
     pub store_lock: Arc<RwLock<()>>,
+    /// Set when this server is a read-only replica (ADR 0012); a primary has none.
+    pub replica: Option<Arc<Replica>>,
 }
 
 #[derive(Debug)]
@@ -42,17 +44,31 @@ impl AppState {
     /// Opens the library in `library_dir`, creating it on first start: directory layout,
     /// database, migrations, the library row and a default profile.
     pub async fn open(library_dir: &Path) -> Result<Self, OpenError> {
+        Self::open_as(library_dir, &Role::Primary).await
+    }
+
+    /// Opens the library as a primary or as a replica of one.
+    pub async fn open_as(library_dir: &Path, role: &Role) -> Result<Self, OpenError> {
         std::fs::create_dir_all(library_dir).map_err(OpenError::Io)?;
         let media = Arc::new(MediaStore::open(library_dir).map_err(OpenError::Io)?);
         let db = db::open(&library_dir.join(DATABASE_FILE))
             .await
             .map_err(OpenError::Database)?;
         let derivatives = Arc::new(Derivatives::new(Arc::clone(&media)));
+        let replica = match role {
+            Role::Primary => None,
+            Role::Replica(config) => Some(Arc::new(
+                Replica::new(library_dir, config.clone(), &db)
+                    .await
+                    .map_err(OpenError::Io)?,
+            )),
+        };
         Ok(Self {
             db,
             media,
             derivatives,
             store_lock: Arc::default(),
+            replica,
         })
     }
 

@@ -107,3 +107,249 @@ pub async fn profile_exists(pool: &SqlitePool, id: &str) -> Result<bool, sqlx::E
         .await?;
     Ok(found.is_some())
 }
+
+/// Tables holding what the family made, parents before children. A migration that adds a
+/// table adds it here; export, restore and the replica all work from this list (a test
+/// compares it with the schema).
+pub const CONTENT_TABLES: [&str; 10] = [
+    "profile",
+    "artwork",
+    "page",
+    "media_asset",
+    "story",
+    "story_revision",
+    "comment",
+    "favorite",
+    "tag",
+    "artwork_tag",
+];
+
+/// The current time in the form every timestamp column uses.
+pub async fn now(pool: &SqlitePool) -> Result<String, sqlx::Error> {
+    sqlx::query_scalar("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now')")
+        .fetch_one(pool)
+        .await
+}
+
+/// Opens an existing database for reading only: nothing is created, migrated or written.
+/// Safe next to a running server. For the command-line tools.
+pub async fn open_read_only(path: &Path) -> Result<SqlitePool, sqlx::Error> {
+    let options = SqliteConnectOptions::new()
+        .filename(path)
+        .read_only(true)
+        .busy_timeout(Duration::from_secs(5));
+    SqlitePoolOptions::new()
+        .max_connections(2)
+        .connect_with(options)
+        .await
+}
+
+/// Creates a database with the current schema and no rows at all, for a restore to fill.
+/// Foreign keys are not enforced on this connection: the restore checks every reference
+/// itself so that it can report each broken one.
+pub async fn create_empty(path: &Path) -> Result<SqlitePool, sqlx::Error> {
+    let options = SqliteConnectOptions::new()
+        .filename(path)
+        .create_if_missing(true)
+        .journal_mode(SqliteJournalMode::Delete)
+        .synchronous(SqliteSynchronous::Full)
+        .foreign_keys(false);
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(options)
+        .await?;
+    MIGRATOR.run(&pool).await.map_err(sqlx::Error::from)?;
+    Ok(pool)
+}
+
+/// Column names of a table of the main schema, in declaration order.
+pub async fn table_columns(
+    connection: &mut SqliteConnection,
+    table: &str,
+) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar("SELECT name FROM pragma_table_info(?1) ORDER BY cid")
+        .bind(table)
+        .fetch_all(connection)
+        .await
+}
+
+pub async fn library_id(pool: &SqlitePool) -> Result<String, sqlx::Error> {
+    sqlx::query_scalar("SELECT id FROM library")
+        .fetch_one(pool)
+        .await
+}
+
+/// True for a library nobody has used yet: nothing but what the first start creates.
+/// Only such a library may take on another library's identity (ADR 0012).
+pub async fn is_pristine(pool: &SqlitePool) -> Result<bool, sqlx::Error> {
+    let rows: i64 = sqlx::query_scalar(
+        "SELECT (SELECT COUNT(*) FROM artwork) + (SELECT COUNT(*) FROM page) \
+              + (SELECT COUNT(*) FROM media_asset) + (SELECT COUNT(*) FROM story) \
+              + (SELECT COUNT(*) FROM comment) + (SELECT COUNT(*) FROM tag) \
+              + (SELECT COUNT(*) FROM favorite) \
+              + (SELECT MAX(COUNT(*) - 1, 0) FROM profile)",
+    )
+    .fetch_one(pool)
+    .await?;
+    Ok(rows == 0)
+}
+
+/// Every distinct original a database refers to, with its size, ordered by hash.
+pub async fn referenced_originals(pool: &SqlitePool) -> Result<Vec<(String, i64)>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT sha256, MAX(size_bytes) FROM media_asset GROUP BY sha256 ORDER BY sha256",
+    )
+    .fetch_all(pool)
+    .await
+}
+
+/// What a replica needs to know about a snapshot before it takes it.
+#[derive(Debug)]
+pub struct SnapshotInfo {
+    pub library_id: String,
+    /// Every original the snapshot refers to, with its size.
+    pub originals: Vec<(String, i64)>,
+}
+
+#[derive(Debug)]
+pub enum SnapshotError {
+    /// Not a sound DrawTrail database.
+    Invalid,
+    /// Written by a newer server than this one.
+    TooNew,
+    Database(sqlx::Error),
+}
+
+impl From<sqlx::Error> for SnapshotError {
+    fn from(err: sqlx::Error) -> Self {
+        Self::Database(err)
+    }
+}
+
+/// Checks a downloaded snapshot file and brings it to this server's schema: integrity,
+/// migrations (a snapshot from an older primary is upgraded; one from a newer primary is
+/// refused), foreign keys. Leaves a single closed file.
+pub async fn prepare_snapshot(path: &Path) -> Result<SnapshotInfo, SnapshotError> {
+    let options = SqliteConnectOptions::new()
+        .filename(path)
+        .journal_mode(SqliteJournalMode::Delete)
+        .foreign_keys(true)
+        .busy_timeout(Duration::from_secs(5));
+    // A file that is not a database fails here or at the first statement.
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(options)
+        .await
+        .map_err(|_| SnapshotError::Invalid)?;
+    let result = inspect_snapshot(&pool).await;
+    pool.close().await;
+    result
+}
+
+async fn inspect_snapshot(pool: &SqlitePool) -> Result<SnapshotInfo, SnapshotError> {
+    let integrity: Vec<String> = sqlx::query_scalar("PRAGMA integrity_check")
+        .fetch_all(pool)
+        .await
+        .map_err(|_| SnapshotError::Invalid)?;
+    if integrity != ["ok"] {
+        return Err(SnapshotError::Invalid);
+    }
+    match MIGRATOR.run(pool).await {
+        Ok(()) => {}
+        Err(sqlx::migrate::MigrateError::VersionMissing(_)) => return Err(SnapshotError::TooNew),
+        Err(_) => return Err(SnapshotError::Invalid),
+    }
+    let broken = sqlx::query("PRAGMA foreign_key_check")
+        .fetch_all(pool)
+        .await?;
+    if !broken.is_empty() {
+        return Err(SnapshotError::Invalid);
+    }
+    sqlx::query("UPDATE library SET schema_version = ?1 WHERE schema_version <> ?1")
+        .bind(SCHEMA_VERSION)
+        .execute(pool)
+        .await?;
+    let library_id: Option<String> = sqlx::query_scalar("SELECT id FROM library")
+        .fetch_optional(pool)
+        .await?;
+    Ok(SnapshotInfo {
+        library_id: library_id.ok_or(SnapshotError::Invalid)?,
+        originals: referenced_originals(pool).await?,
+    })
+}
+
+/// Replaces every row of this database with the rows of a prepared snapshot, in one
+/// transaction: readers see the old library or the new one, never a mixture, and a failure
+/// or a crash at any point leaves the old one (ADR 0012, Outcome).
+pub async fn replace_from_snapshot(pool: &SqlitePool, snapshot: &str) -> Result<(), sqlx::Error> {
+    // Its own connection, closed afterwards: an attached database must not return to the pool.
+    let mut connection = pool.acquire().await?.detach();
+    let result = replace_rows(&mut connection, snapshot).await;
+    // Closing without a commit rolls back.
+    let _ = sqlx::Connection::close(connection).await;
+    result
+}
+
+async fn replace_rows(
+    connection: &mut SqliteConnection,
+    snapshot: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("ATTACH DATABASE ?1 AS incoming")
+        .bind(snapshot)
+        .execute(&mut *connection)
+        .await?;
+    sqlx::raw_sql("BEGIN IMMEDIATE")
+        .execute(&mut *connection)
+        .await?;
+    // Artworks and pages refer to each other; references are checked at commit.
+    sqlx::raw_sql("PRAGMA defer_foreign_keys = ON")
+        .execute(&mut *connection)
+        .await?;
+    let tables: Vec<&str> = std::iter::once("library").chain(CONTENT_TABLES).collect();
+    for table in tables.iter().rev() {
+        sqlx::query(sqlx::AssertSqlSafe(format!("DELETE FROM main.\"{table}\"")))
+            .execute(&mut *connection)
+            .await?;
+    }
+    for table in &tables {
+        let columns = table_columns(connection, table)
+            .await?
+            .iter()
+            .map(|column| format!("\"{column}\""))
+            .collect::<Vec<_>>()
+            .join(", ");
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "INSERT INTO main.\"{table}\" ({columns}) SELECT {columns} FROM incoming.\"{table}\""
+        )))
+        .execute(&mut *connection)
+        .await?;
+    }
+    sqlx::raw_sql("COMMIT").execute(&mut *connection).await?;
+    sqlx::raw_sql("DETACH DATABASE incoming")
+        .execute(&mut *connection)
+        .await?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn the_content_table_list_matches_the_schema() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = open(&dir.path().join("test.sqlite")).await.unwrap();
+        let mut in_schema: Vec<String> = sqlx::query_scalar(
+            "SELECT name FROM sqlite_master WHERE type = 'table' \
+             AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_sqlx_%' AND name <> 'library'",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        in_schema.sort();
+        let mut listed: Vec<String> = CONTENT_TABLES.iter().map(|t| (*t).to_owned()).collect();
+        listed.sort();
+        assert_eq!(listed, in_schema, "add new tables to CONTENT_TABLES");
+        assert!(is_pristine(&pool).await.unwrap());
+    }
+}

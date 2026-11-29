@@ -2,6 +2,7 @@
 
 pub mod artworks;
 pub mod details;
+pub mod export;
 pub mod favorites;
 pub mod health;
 pub mod library;
@@ -9,6 +10,7 @@ pub mod media;
 pub mod pages;
 pub mod profiles;
 pub mod stories;
+pub mod sync;
 pub mod tags;
 pub mod trash;
 pub mod upload;
@@ -99,7 +101,17 @@ pub fn app(state: AppState) -> Router {
         .route("/media/{sha256}/original", get(media::get_original))
         .route("/media/{sha256}/thumb", get(media::get_thumb))
         .route("/media/{sha256}/preview", get(media::get_preview))
-        .fallback(|| async { ApiError::not_found() });
+        .route("/export", get(export::export))
+        .route("/sync/snapshot", get(sync::get_snapshot))
+        .route("/sync/originals", get(sync::list_originals))
+        .route("/sync/status", get(sync::get_status))
+        .route("/sync/pull", post(sync::pull))
+        .fallback(|| async { ApiError::not_found() })
+        // One layer over every method and path: a replica changes nothing (ADR 0012).
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            sync::refuse_writes_on_replica,
+        ));
     Router::new().nest("/api", api).with_state(state)
 }
 
@@ -147,6 +159,11 @@ pub fn app(state: AppState) -> Router {
         media::get_original,
         media::get_thumb,
         media::get_preview,
+        export::export,
+        sync::get_snapshot,
+        sync::list_originals,
+        sync::get_status,
+        sync::pull,
     )
 )]
 struct ApiDoc;

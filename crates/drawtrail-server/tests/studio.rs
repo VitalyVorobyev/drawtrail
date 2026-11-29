@@ -206,6 +206,8 @@ async fn pages_are_added_ordered_labelled_and_removed() {
             .len(),
         3
     );
+    // Derivatives of the pages added above are written through staging; let them finish.
+    state.derivatives.idle().await;
     assert_eq!(files_under(&dir.path().join("staging")).len(), 0);
     post_file(
         &state,
