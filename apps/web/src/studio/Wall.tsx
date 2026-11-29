@@ -13,6 +13,10 @@ const ROWS_AHEAD = 6;
 
 export interface WallProps {
   works: readonly ArtworkSummary[];
+  /** The wall's filters as a query string, carried into each work's address. */
+  search?: string;
+  /** The list's name, when a page shows more than one. */
+  label?: string;
   /** There are more works on the server. */
   hasMore: boolean;
   /** Called when the visible rows get near the end of what is loaded. */
@@ -26,7 +30,7 @@ export interface WallProps {
  * arrive, and only the rows near the screen are in the document, so a wall of thousands
  * costs the same as a wall of dozens.
  */
-export function Wall({ works, hasMore, onNearEnd }: WallProps) {
+export function Wall({ works, search = "", label, hasMore, onNearEnd }: WallProps) {
   const ref = useRef<HTMLUListElement>(null);
   const { width, top, bottom } = useWallViewport(ref);
 
@@ -48,7 +52,7 @@ export function Wall({ works, hasMore, onNearEnd }: WallProps) {
   return (
     <ul
       ref={ref}
-      aria-label={t("wall.label")}
+      aria-label={label ?? t("wall.label")}
       data-rows={layout.rows.length}
       className="relative w-full"
       style={{ height: layout.height || undefined }}
@@ -56,7 +60,9 @@ export function Wall({ works, hasMore, onNearEnd }: WallProps) {
       {layout.rows.slice(start, end).flatMap((row) =>
         row.tiles.map((tile) => {
           const work = works[tile.index];
-          return work ? <Tile key={work.id} work={work} left={tile.left} top={row.top} width={tile.width} height={row.height} /> : null;
+          return work ? (
+            <Tile key={work.id} work={work} search={search} left={tile.left} top={row.top} width={tile.width} height={row.height} />
+          ) : null;
         }),
       )}
     </ul>

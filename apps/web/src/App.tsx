@@ -1,17 +1,15 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useState } from "react";
 import type { ReactNode } from "react";
-import { BrowserRouter, Link, Route, Routes } from "react-router";
+import { BrowserRouter, Navigate, Route, Routes } from "react-router";
 
 import { ApiError } from "./api/errors";
-import { t } from "./messages";
 import { paths } from "./paths";
 import { ProfileProvider } from "./profile/ProfileProvider";
 import { AppShell } from "./shell/AppShell";
-import { ExhibitionsPage, WorldsPage } from "./spaces/ComingSpace";
 import { ImportProvider } from "./studio/import/ImportProvider";
 import { StudioPage } from "./studio/StudioPage";
-import { EmptyState } from "./ui/EmptyState";
+import { TrashPage } from "./studio/TrashPage";
 import { Toaster } from "./ui/Toaster";
 import { ArtworkViewer } from "./viewer/ArtworkViewer";
 
@@ -29,19 +27,6 @@ export function createQueryClient(): QueryClient {
   });
 }
 
-function NotFound() {
-  return (
-    <EmptyState
-      title={t("notFound.title")}
-      action={
-        <Link to={paths.studio} className="font-display font-semibold text-accent underline underline-offset-4">
-          {t("notFound.action")}
-        </Link>
-      }
-    />
-  );
-}
-
 /** The routes, without a router around them, so tests can supply their own. */
 export function AppRoutes() {
   return (
@@ -52,9 +37,9 @@ export function AppRoutes() {
             <Route path="/" element={<StudioPage />}>
               <Route path="works/:id" element={<ArtworkViewer />} />
             </Route>
-            <Route path={paths.worlds} element={<WorldsPage />} />
-            <Route path={paths.exhibitions} element={<ExhibitionsPage />} />
-            <Route path="*" element={<NotFound />} />
+            <Route path={paths.trash} element={<TrashPage />} />
+            {/* The app is the Studio for now: any other address leads back to it. */}
+            <Route path="*" element={<Navigate to={paths.studio} replace />} />
           </Route>
         </Routes>
       </ImportProvider>

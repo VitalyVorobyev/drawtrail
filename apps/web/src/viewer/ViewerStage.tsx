@@ -18,8 +18,9 @@ const MAX_SCALE = 8;
 /** A margin around the fitted drawing, so it never touches the screen edge or sits under the buttons' corners. */
 const FIT: FitOptions = { padding: 12 };
 /**
- * The stage measures its lowest scale against an unpadded fit, so the padded fit has to stay
- * above it: 0.8 leaves room for the margin on any screen wider than 120 px.
+ * The stage measures its lowest scale against an unpadded fit. Until the screen is measured the
+ * margin's share is unknown, so this stands in; after that the exact ratio is used and a pinch
+ * stops at fit.
  */
 const MIN_SCALE_VS_FIT = 0.8;
 /** Long edge of the server's preview derivative. */
@@ -56,6 +57,7 @@ export function ViewerStage({ image, alt, onSwipe }: ViewerStageProps) {
   const [view, setView] = useState<StageView | null>(null);
   const [atFit, setAtFit] = useState(true);
   const [fitted, setFitted] = useState(0);
+  const [minVsFit, setMinVsFit] = useState(MIN_SCALE_VS_FIT);
   const stage = useRef<StageHandle>(null);
   const press = useRef<Press | null>(null);
   const lastTap = useRef<Press | null>(null);
@@ -66,7 +68,11 @@ export function ViewerStage({ image, alt, onSwipe }: ViewerStageProps) {
   const onView = (next: StageView, change: StageViewChange) => {
     setView(next);
     setAtFit(isFit(next, change.box, size, FIT));
-    setFitted(fitScale(change.box, size, FIT));
+    const padded = fitScale(change.box, size, FIT);
+    setFitted(padded);
+    // The padded fit as a share of the unpadded one: the lowest scale is then fit itself.
+    const bare = fitScale(change.box, size);
+    if (bare > 0) setMinVsFit(Math.min(1, padded / bare));
   };
 
   const zoomOut = () => {
@@ -128,7 +134,7 @@ export function ViewerStage({ image, alt, onSwipe }: ViewerStageProps) {
         fit={FIT}
         doubleClickFit={false}
         panKeys={false}
-        clamp={{ minScaleVsFit: MIN_SCALE_VS_FIT, maxScale: MAX_SCALE }}
+        clamp={{ minScaleVsFit: minVsFit, maxScale: MAX_SCALE }}
         label={t("viewer.stage")}
         className="rounded-none border-0 bg-transparent focus-visible:outline-3 focus-visible:-outline-offset-4 focus-visible:outline-stage-ink-muted focus-visible:ring-0"
       >

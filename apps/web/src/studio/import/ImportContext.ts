@@ -12,6 +12,8 @@ export interface ImportContextValue {
   addFiles: (files: readonly File[]) => void;
   retry: (id: number) => void;
   clearFinished: () => void;
+  /** Moves the copies that duplicate earlier works to the trash: one item, or every flagged one. */
+  removeCopies: (id?: number) => void;
   openSheet: () => void;
 }
 

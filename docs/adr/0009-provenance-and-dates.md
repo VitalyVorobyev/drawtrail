@@ -36,3 +36,12 @@ Years later, the value of the archive depends on knowing whose words these are a
 - **Tags** record `source` (`profile`, `import`, `suggestion`), the profile and `confirmed`. Only `profile` is written so far. A link keeps its provenance when the tag set is saved again.
 - **Artworks and pages** record `updated_by` and `updated_at`.
 - **Sorting by creation date** (`sort=created`): latest first by the earliest day the partial date allows; works with an unknown date follow as their own group, newest import first. The cursor carries the sort date and the ID, so paging is stable across the boundary.
+
+## Outcome (M1, web)
+
+- **Who writes the story.** The API takes a story from any profile and records the author. The rule is the web app's: the work's artist writes it; a grown-up may write it down for them and is told, before saving, that it will say "written down by"; other children read it. A story whose author is not the artist is shown as written down by that person.
+- **Comments** are their own section with their own look, under the details; the story is the first thing beside the drawing.
+- **Entering a date.** Three optional parts (day, month, year) and "I don't know" as an answer of equal rank. What is stored is exactly what was filled in: a year alone is year precision, never padded to a day. Seasons are entered as a month or a year, as decided above.
+- **Age** is shown as one number for a full date and as "8 or 9" for a month or a year that spans a birthday.
+- **Unknown dates** are a headed group of their own at the end of the wall when it is sorted by date made.
+- **Duplicates** found on import are flagged and both copies kept; moving the new copy to the trash is offered, never done by itself.

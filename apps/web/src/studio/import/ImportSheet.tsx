@@ -1,23 +1,26 @@
-import { Check, ImagePlus, RotateCw } from "lucide-react";
+import { Check, Copy, FolderOpen, ImagePlus, RotateCw } from "lucide-react";
 import { useRef } from "react";
+import { Link } from "react-router";
 
 import { errorMessage } from "../../api/errors";
 import { cn } from "../../lib/cn";
 import { t } from "../../messages";
+import { paths } from "../../paths";
 import { Avatar } from "../../profile/Avatar";
 import { useProfile } from "../../profile/ProfileContext";
 import { Button, IconButton } from "../../ui/Button";
 import { Sheet } from "../../ui/Sheet";
+import { IMPORT_ACCEPT, picturesOf } from "./files";
 import { useImport } from "./ImportContext";
 import { countUploads } from "./uploadQueue";
 import type { UploadItem } from "./uploadQueue";
 
-/** What the picker offers. On phones and tablets `image/*` adds "take a photo" beside the library. */
-export const IMPORT_ACCEPT = "image/*,.heic,.heif";
+/** Whether this browser can hand over a whole folder from the picker. */
+const CAN_PICK_FOLDER = typeof HTMLInputElement !== "undefined" && "webkitdirectory" in HTMLInputElement.prototype;
 
 export function ImportSheet({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const { profiles } = useProfile();
-  const { items, artistId, setArtistId, addFiles, retry, clearFinished } = useImport();
+  const { items, artistId, setArtistId, addFiles, retry, clearFinished, removeCopies } = useImport();
   const input = useRef<HTMLInputElement>(null);
   const counts = countUploads(items);
 
@@ -28,7 +31,9 @@ export function ImportSheet({ open, onOpenChange }: { open: boolean; onOpenChang
         ? t("import.summary.active", { done: counts.done, total: counts.total })
         : counts.failed > 0
           ? t("import.summary.failed", { done: counts.done, failed: counts.failed })
-          : t("import.summary.done", { done: counts.done });
+          : counts.duplicates > 0
+            ? t("import.summary.duplicates", { done: counts.done, duplicates: counts.duplicates })
+            : t("import.summary.done", { done: counts.done });
 
   return (
     <Sheet
@@ -98,16 +103,33 @@ export function ImportSheet({ open, onOpenChange }: { open: boolean; onOpenChang
           <Button variant="primary" icon={<ImagePlus size={20} />} className="w-full" onClick={() => input.current?.click()}>
             {items.length > 0 ? t("import.chooseMore") : t("import.choose")}
           </Button>
+          {CAN_PICK_FOLDER ? <FolderPick label={t("import.chooseFolder")} onFiles={(files) => addFiles(picturesOf(files))} /> : null}
           <p className="mt-2 text-small text-ink-muted">
             <span className="hidden md:inline">{t("import.dropHint")}</span>
             <span className="md:hidden">{t("import.cameraHint")}</span>
           </p>
         </div>
 
+        {counts.duplicates > 0 && counts.active === 0 ? (
+          <div className="rounded-control border-2 border-line bg-paper p-3">
+            <p className="font-medium">{t("import.duplicates.title", { duplicates: counts.duplicates })}</p>
+            <p className="mt-1 text-small text-ink-muted">{t("import.duplicates.body")}</p>
+            <Button size="sm" className="mt-2" onClick={() => removeCopies()}>
+              {t("import.duplicates.removeAll")}
+            </Button>
+          </div>
+        ) : null}
+
         {items.length > 0 ? (
           <ul aria-label={t("import.list")} className="flex flex-col">
             {items.map((item) => (
-              <UploadRow key={item.id} item={item} onRetry={() => retry(item.id)} />
+              <UploadRow
+                key={item.id}
+                item={item}
+                onRetry={() => retry(item.id)}
+                onRemoveCopy={() => removeCopies(item.id)}
+                onNavigate={() => onOpenChange(false)}
+              />
             ))}
           </ul>
         ) : null}
@@ -123,17 +145,66 @@ function statusText(item: UploadItem): string {
     case "uploading":
       return t("import.status.uploading", { percent: Math.round(item.progress * 100) });
     case "done":
-      return t("import.status.done");
+      return item.copyRemoved ? t("import.status.copyRemoved") : item.duplicate ? t("import.status.duplicate") : t("import.status.done");
     case "failed":
       return `${t("import.status.failed")}. ${errorMessage(item.error)}`;
   }
 }
 
-function UploadRow({ item, onRetry }: { item: UploadItem; onRetry: () => void }) {
+/** A button that asks for a folder and hands back every file inside it. */
+function FolderPick({ label, onFiles }: { label: string; onFiles: (files: File[]) => void }) {
+  const input = useRef<HTMLInputElement>(null);
+  return (
+    <>
+      <input
+        ref={(element) => {
+          input.current = element;
+          // Not a React prop: the attribute is what makes the picker offer folders.
+          element?.setAttribute("webkitdirectory", "");
+        }}
+        type="file"
+        multiple
+        aria-label={label}
+        className="sr-only"
+        tabIndex={-1}
+        onChange={(event) => {
+          const files = Array.from(event.target.files ?? []);
+          event.target.value = "";
+          onFiles(files);
+        }}
+      />
+      <Button
+        variant="soft"
+        icon={<FolderOpen size={20} />}
+        className="mt-2 hidden w-full md:inline-flex"
+        onClick={() => input.current?.click()}
+      >
+        {label}
+      </Button>
+    </>
+  );
+}
+
+function UploadRow({
+  item,
+  onRetry,
+  onRemoveCopy,
+  onNavigate,
+}: {
+  item: UploadItem;
+  onRetry: () => void;
+  onRemoveCopy: () => void;
+  onNavigate: () => void;
+}) {
   const failed = item.status === "failed";
   const percent = Math.round(item.progress * 100);
+  const flagged = item.duplicate && !item.copyRemoved;
   return (
-    <li data-status={item.status} className="flex items-center gap-3 border-t border-line py-2 first:border-t-0">
+    <li
+      data-status={item.status}
+      data-duplicate={flagged || undefined}
+      className="flex items-center gap-3 border-t border-line py-2 first:border-t-0"
+    >
       <div className="min-w-0 flex-1">
         <p className="truncate font-medium">{item.name}</p>
         <p className={cn("text-small", failed ? "text-danger" : "text-ink-muted")}>{statusText(item)}</p>
@@ -149,11 +220,27 @@ function UploadRow({ item, onRetry }: { item: UploadItem; onRetry: () => void })
             <div className="h-full rounded-pill bg-accent transition-[width] duration-200" style={{ width: `${percent}%` }} />
           </div>
         ) : null}
+        {flagged && item.resultId ? (
+          <p className="mt-1 flex flex-wrap gap-x-4 text-small">
+            <Link
+              to={paths.work(item.resultId)}
+              onClick={onNavigate}
+              className="font-display font-semibold text-accent underline underline-offset-4"
+            >
+              {t("import.duplicates.look")}
+            </Link>
+            <button type="button" onClick={onRemoveCopy} className="font-display font-semibold text-accent underline underline-offset-4">
+              {t("import.duplicates.removeOne")}
+            </button>
+          </p>
+        ) : null}
       </div>
       {failed ? (
         <IconButton label={`${t("common.retry")}: ${item.name}`} variant="soft" onClick={onRetry}>
           <RotateCw size={18} />
         </IconButton>
+      ) : flagged ? (
+        <Copy aria-hidden="true" className="mx-3 shrink-0 text-ink-muted" />
       ) : item.status === "done" ? (
         <Check aria-hidden="true" className="mx-3 shrink-0 text-ok" />
       ) : null}

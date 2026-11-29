@@ -1,12 +1,15 @@
 import { useEffect, useState } from "react";
 
+import { filesFromDrop } from "./files";
+
 function carriesFiles(event: DragEvent): boolean {
   return event.dataTransfer?.types.includes("Files") ?? false;
 }
 
 /**
- * Accepts files dropped anywhere in the window while `enabled`. Returns whether a file drag is
- * over the window now, for the drop hint.
+ * Accepts files dropped anywhere in the window while `enabled`; a dropped folder gives the
+ * pictures inside it, where the browser can read folders. Returns whether a file drag is over the
+ * window now, for the drop hint.
  */
 export function useFileDrop(onFiles: (files: File[]) => void, enabled = true): boolean {
   const [dragging, setDragging] = useState(false);
@@ -37,7 +40,7 @@ export function useFileDrop(onFiles: (files: File[]) => void, enabled = true): b
       event.preventDefault();
       depth = 0;
       setDragging(false);
-      onFiles(Array.from(event.dataTransfer?.files ?? []));
+      void filesFromDrop(event.dataTransfer).then(onFiles);
     };
 
     window.addEventListener("dragenter", onEnter);
