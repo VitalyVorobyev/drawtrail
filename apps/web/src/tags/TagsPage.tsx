@@ -113,7 +113,7 @@ function TagCard({ tag, onManage }: { tag: Tag; onManage: (() => void) | undefin
     <li className="relative flex flex-col overflow-hidden rounded-control border-2 border-line bg-paper-raised">
       <Link
         to={wallForTag(tag.label)}
-        aria-label={t("tagspage.open", { tag: tag.label, count: tag.artwork_count })}
+
         className="block -outline-offset-4"
       >
         {/* The colour as the card's top edge, like the spine of a folder. */}

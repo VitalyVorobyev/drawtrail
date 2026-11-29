@@ -1,5 +1,5 @@
 /** The tag flows through the whole app, against the in-memory server: select, tag in bulk, filter, group, manage. */
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
@@ -8,6 +8,7 @@ import type { BulkTags } from "../api/types";
 import { PROFILE_KEY } from "../lib/storage";
 import { t } from "../messages";
 import { artist, parent, renderApp, replicaLibrary, stubLayoutWidth, stubServer, tag, work } from "../test/harness";
+import { LONG_PRESS_MS } from "../studio/useLongPress";
 import type { FakeServer } from "../test/harness";
 import { resetToasts } from "../ui/toast";
 
@@ -48,6 +49,8 @@ function sent(mock: ReturnType<typeof stubServer>, method: string, path: string)
 }
 
 const tile = (title: string) => new RegExp(`^${title},`);
+/** A tag's card on the Tags page, by what it says: the label and how many drawings. */
+const card = (label: string, count: number) => new RegExp(`^${label}\\s*${t("tagspage.count", { count })}$`);
 
 describe("select mode on the wall", () => {
   test("Select turns drawings into toggles; Shift picks a range; the bar counts", async () => {
@@ -158,6 +161,43 @@ describe("select mode on the wall", () => {
     expect(sent(fetchMock, "POST", "/api/tags/bulk")[0]).toEqual({ artwork_ids: ["a", "c"], add: ["old"], remove: [] });
   });
 
+  test("a long press with a finger starts select mode with that drawing picked, and the lifting finger does not undo it", async () => {
+    stubServer(server);
+    renderApp();
+    const link = await screen.findByRole("link", { name: tile("Bo") });
+    const finger = { pointerType: "touch", isPrimary: true, clientX: 50, clientY: 50, bubbles: true };
+
+    // A short touch that moves is a scroll: nothing happens.
+    fireEvent.pointerDown(link, finger);
+    fireEvent.pointerMove(link, { ...finger, clientY: 90 });
+    await new Promise((resolve) => setTimeout(resolve, LONG_PRESS_MS + 100));
+    expect(screen.queryByRole("toolbar")).toBeNull();
+
+    fireEvent.pointerDown(link, finger);
+    const bar = await screen.findByRole("toolbar", { name: t("select.bar") }, { timeout: LONG_PRESS_MS + 1000 });
+    expect(within(bar).getByText(t("select.count", { count: 1 }))).toBeTruthy();
+    // The finger lifts over the button that took the link's place; the browser reports a tap.
+    const button = screen.getByRole("button", { name: tile("Bo") });
+    fireEvent.pointerUp(button, finger);
+    fireEvent.click(button);
+    expect(within(bar).getByText(t("select.count", { count: 1 }))).toBeTruthy();
+    expect(button.getAttribute("aria-pressed")).toBe("true");
+    // The next tap is a real one again.
+    fireEvent.pointerDown(button, finger);
+    fireEvent.pointerUp(button, finger);
+    fireEvent.click(button);
+    expect(within(bar).getByText(t("select.hint"))).toBeTruthy();
+  });
+
+  test("a mouse held down on a drawing does not start select mode", async () => {
+    stubServer(server);
+    renderApp();
+    const link = await screen.findByRole("link", { name: tile("Bo") });
+    fireEvent.pointerDown(link, { pointerType: "mouse", isPrimary: true, clientX: 50, clientY: 50, bubbles: true });
+    await new Promise((resolve) => setTimeout(resolve, LONG_PRESS_MS + 100));
+    expect(screen.queryByRole("toolbar")).toBeNull();
+  });
+
   test("the picked drawings go to the trash together, and Undo brings them back", async () => {
     const fetchMock = stubServer(server);
     renderApp();
@@ -241,8 +281,8 @@ describe("the Tags page", () => {
     const list = await screen.findByRole("list", { name: t("tagspage.list") });
     const cards = within(list).getAllByRole("link");
     expect(cards.map((card) => card.getAttribute("href"))).toEqual(["/?tag=Dragon", "/?tag=old", "/?tag=sea"]);
-    expect(within(list).getByRole("link", { name: t("tagspage.open", { tag: "Dragon", count: 2 }) })).toBeTruthy();
-    expect(within(list).getByRole("link", { name: t("tagspage.open", { tag: "old", count: 0 }) })).toBeTruthy();
+    expect(within(list).getByRole("link", { name: card("Dragon", 2) })).toBeTruthy();
+    expect(within(list).getByRole("link", { name: card("old", 0) })).toBeTruthy();
     expect(screen.getByRole("link", { name: t("nav.tags") }).getAttribute("aria-current")).toBe("page");
 
     await userEvent.click(screen.getByRole("radio", { name: t("tagspage.sort.size") }));
@@ -317,7 +357,7 @@ describe("the Tags page", () => {
     await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: t("tagmanage.delete.confirm") }));
     expect(await screen.findByText(t("tagmanage.deleted", { tag: "Dragon" }))).toBeTruthy();
     expect(server.works).toHaveLength(4);
-    await waitFor(() => expect(screen.queryByRole("link", { name: t("tagspage.open", { tag: "Dragon", count: 2 }) })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("link", { name: card("Dragon", 2) })).toBeNull());
   });
 });
 
@@ -337,7 +377,7 @@ describe("on a read-only copy", () => {
   test("the Tags page shows the tags without any way to change them", async () => {
     stubServer(server);
     renderApp("/tags");
-    expect(await screen.findByRole("link", { name: t("tagspage.open", { tag: "Dragon", count: 2 }) })).toBeTruthy();
+    expect(await screen.findByRole("link", { name: card("Dragon", 2) })).toBeTruthy();
     await waitFor(() => expect(screen.queryByRole("button", { name: t("tagspage.manage", { tag: "Dragon" }) })).toBeNull());
   });
 });

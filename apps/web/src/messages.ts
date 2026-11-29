@@ -147,7 +147,6 @@ export const messages = {
   "tagspage.sort.recent": "Recently used",
   "tagspage.sort.size": "Most drawings",
   "tagspage.count": "Drawings: {count}",
-  "tagspage.open": "{tag}, drawings: {count}",
   "tagspage.manage": "Change the tag {tag}",
   "tagspage.untagged": "See the drawings without tags",
   "tagspage.loadFailed": "The tags could not be loaded.",

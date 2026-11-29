@@ -109,6 +109,9 @@ export function Tile({ work, search = "", left, top, width, height, picking }: T
           aria-label={label}
           onClick={(event) => picking.onPick(event.shiftKey)}
           className={cn(frame, pressable, picked && "bg-accent-soft outline-3 -outline-offset-3 outline-accent")}
+          // The long press that started select mode ends on this button, which took the link's
+          // place under the finger: the same handlers swallow that one tap here.
+          {...longPress}
         >
           {content}
         </button>
