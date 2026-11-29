@@ -1,10 +1,12 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
 import type { ReactNode } from "react";
 
 import { setActingProfile } from "../api/client";
 import { useProfiles } from "../api/queries";
 import { PROFILE_KEY, readStored, writeStored } from "../lib/storage";
 import { t } from "../messages";
+import { getReachability, subscribeReachability } from "../pwa/reachability";
+import { useAutoRetry } from "../pwa/useAutoRetry";
 import { Button } from "../ui/Button";
 import { EmptyState } from "../ui/EmptyState";
 import { Sheet } from "../ui/Sheet";
@@ -24,6 +26,12 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
   const [pickerOpen, setPickerOpen] = useState(false);
 
   const list = profiles.data;
+  // The app opens from the device even when the home server is out of reach (the service worker):
+  // say so at the first unanswered request, and keep asking until it answers.
+  const unreachable = useSyncExternalStore(subscribeReachability, getReachability, getReachability) === "unreachable";
+  const failed = !list && (profiles.isError || unreachable);
+  const { refetch } = profiles;
+  useAutoRetry(failed, () => void refetch());
   const acting = list?.find((profile) => profile.id === chosenId) ?? null;
 
   const choose = useCallback((id: string) => {
@@ -40,13 +48,13 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
 
   if (!list) {
     return (
-      <main className="grid min-h-dvh place-items-center">
-        {profiles.isError ? (
+      <main className="grid min-h-dvh place-items-center pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
+        {failed ? (
           <EmptyState
             title={t("profile.loadFailed")}
             body={t("profile.loadFailed.hint")}
             action={
-              <Button variant="primary" onClick={() => void profiles.refetch()}>
+              <Button variant="primary" disabled={profiles.isFetching && !profiles.isError} onClick={() => void refetch()}>
                 {t("common.retry")}
               </Button>
             }

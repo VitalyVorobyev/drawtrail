@@ -1,11 +1,70 @@
+import { createHash } from "node:crypto";
+import { readFileSync, readdirSync } from "node:fs";
+import { join, relative, resolve, sep } from "node:path";
+
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
-import { defineConfig } from "vite";
+import { build, defineConfig } from "vite";
+import type { Plugin } from "vite";
 
 // The Rust server owns /api; in development Vite proxies to it.
 const SERVER = process.env["DRAWTRAIL_SERVER"] ?? "http://127.0.0.1:4780";
 
+const SERVICE_WORKER = "sw.js";
+
+function filesUnder(directory: string): string[] {
+  return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(directory, entry.name);
+    return entry.isDirectory() ? filesUnder(path) : [path];
+  });
+}
+
+/**
+ * Builds the service worker (`src/sw/sw.ts`) into `dist/sw.js` after the app itself, with the
+ * list of the build's files and a version made from their contents written in. One self-contained
+ * script at a fixed address, as a service worker has to be. Production builds only: the
+ * development server has no worker, so hot reload is never behind a cache.
+ */
+function serviceWorker(): Plugin {
+  let root = "";
+  let outDir = "";
+  return {
+    name: "drawtrail:service-worker",
+    apply: "build",
+    configResolved(config) {
+      root = config.root;
+      outDir = resolve(config.root, config.build.outDir);
+    },
+    async closeBundle() {
+      const files = filesUnder(outDir)
+        .filter((path) => relative(outDir, path) !== SERVICE_WORKER)
+        .sort();
+      const hash = createHash("sha256");
+      const precache = files.map((path) => {
+        const url = `/${relative(outDir, path).split(sep).join("/")}`;
+        hash.update(url).update(readFileSync(path));
+        return url;
+      });
+      await build({
+        configFile: false,
+        root,
+        publicDir: false,
+        logLevel: "warn",
+        define: {
+          __PRECACHE__: JSON.stringify(precache),
+          __VERSION__: JSON.stringify(hash.digest("hex").slice(0, 16)),
+        },
+        build: {
+          outDir,
+          emptyOutDir: false,
+          lib: { entry: resolve(root, "src/sw/sw.ts"), formats: ["iife"], name: "drawtrailServiceWorker", fileName: () => SERVICE_WORKER },
+        },
+      });
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), serviceWorker()],
   server: { proxy: { "/api": SERVER } },
 });

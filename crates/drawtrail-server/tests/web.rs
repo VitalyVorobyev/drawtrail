@@ -12,6 +12,8 @@ use tower::ServiceExt;
 
 const INDEX: &str = "<!doctype html><title>DrawTrail test build</title>";
 const SCRIPT: &str = "console.log('app')";
+const WORKER: &str = "self.addEventListener('fetch', () => {})";
+const MANIFEST: &str = r#"{"name":"DrawTrail test build"}"#;
 
 struct Reply {
     status: StatusCode,
@@ -59,6 +61,10 @@ async fn the_web_app_is_served_with_spa_fallback_next_to_the_api() {
     std::fs::create_dir_all(web.join("assets")).unwrap();
     std::fs::write(web.join("index.html"), INDEX).unwrap();
     std::fs::write(web.join("favicon.svg"), "<svg/>").unwrap();
+    std::fs::write(web.join("sw.js"), WORKER).unwrap();
+    std::fs::write(web.join("manifest.webmanifest"), MANIFEST).unwrap();
+    std::fs::write(web.join("icon-192.png"), "png").unwrap();
+    std::fs::write(web.join("apple-touch-icon.png"), "png").unwrap();
     std::fs::write(web.join("assets").join("index-3fa9c1d2.js"), SCRIPT).unwrap();
     // Something next to the web directory that must never be reachable.
     std::fs::write(root.path().join("drawtrail-outside.txt"), "secret").unwrap();
@@ -104,6 +110,36 @@ async fn the_web_app_is_served_with_spa_fallback_next_to_the_api() {
     );
     assert_eq!(icon.cache, "no-cache");
 
+    // What makes the app installable must never be served stale: the service worker, the
+    // manifest and the page are asked for again every time. Only hashed assets are kept.
+    let worker = get("/sw.js").await;
+    assert_eq!(worker.status, StatusCode::OK);
+    assert_eq!(worker.body, WORKER);
+    assert!(
+        worker.content_type.contains("javascript"),
+        "{}",
+        worker.content_type
+    );
+    assert_eq!(worker.cache, "no-cache");
+    let manifest = get("/manifest.webmanifest").await;
+    assert_eq!(manifest.status, StatusCode::OK);
+    assert_eq!(manifest.body, MANIFEST);
+    assert_eq!(manifest.content_type, "application/manifest+json");
+    assert_eq!(manifest.cache, "no-cache");
+    for uri in ["/icon-192.png", "/apple-touch-icon.png"] {
+        let icon = get(uri).await;
+        assert_eq!(icon.status, StatusCode::OK, "{uri}");
+        assert_eq!(icon.content_type, "image/png", "{uri}");
+        assert_eq!(icon.cache, "no-cache", "{uri}");
+    }
+    // The addresses the installed app opens at are the app's own routes.
+    for uri in ["/?do=capture", "/?shared=2", "/?shared=failed"] {
+        let reply = get(uri).await;
+        assert_eq!(reply.status, StatusCode::OK, "{uri}");
+        assert_eq!(reply.body, INDEX, "{uri}");
+        assert_eq!(reply.cache, "no-cache", "{uri}");
+    }
+
     // The API is unaffected: it answers, and unknown API paths stay JSON 404s.
     let health = get("/api/health").await;
     assert_eq!(health.status, StatusCode::OK);
@@ -125,8 +161,10 @@ async fn the_web_app_is_served_with_spa_fallback_next_to_the_api() {
         let reply = get(uri).await;
         assert!(!reply.body.contains("secret"), "{uri}");
     }
-    let post = request(&router, Method::POST, "/studio").await;
-    assert_eq!(post.status, StatusCode::METHOD_NOT_ALLOWED);
+    for uri in ["/studio", "/sw.js", "/share-target/x"] {
+        let post = request(&router, Method::POST, uri).await;
+        assert_eq!(post.status, StatusCode::METHOD_NOT_ALLOWED, "{uri}");
+    }
 
     // Without a web directory the server is the API only.
     let api_only = app(state);
@@ -134,4 +172,48 @@ async fn the_web_app_is_served_with_spa_fallback_next_to_the_api() {
         request(&api_only, Method::GET, "/").await.status,
         StatusCode::NOT_FOUND
     );
+}
+
+/// A share from another app is answered by the app's service worker on the device. If the worker
+/// is gone the POST reaches the server, which must lead back into the app, not to an error page.
+#[tokio::test]
+async fn a_share_that_reaches_the_server_leads_back_into_the_app() {
+    let library = TempDir::new().unwrap();
+    let web = TempDir::new().unwrap();
+    std::fs::write(web.path().join("index.html"), INDEX).unwrap();
+    let state = AppState::open(library.path()).await.unwrap();
+    let router = with_web_app(app(state), web.path());
+
+    // A multipart body as the share sheet sends it, with a file of some size.
+    let boundary = "drawtrail-test-boundary";
+    let mut body = format!(
+        "--{boundary}\r\nContent-Disposition: form-data; name=\"drawings\"; filename=\"a.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n"
+    )
+    .into_bytes();
+    body.extend(std::iter::repeat_n(0xAB_u8, 300_000));
+    body.extend(format!("\r\n--{boundary}--\r\n").into_bytes());
+    let share = Request::builder()
+        .method(Method::POST)
+        .uri("/share-target")
+        .header(
+            header::CONTENT_TYPE,
+            format!("multipart/form-data; boundary={boundary}"),
+        )
+        .body(Body::from(body))
+        .unwrap();
+    let response = router.clone().oneshot(share).await.unwrap();
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert_eq!(response.headers()[header::LOCATION], "/?shared=failed");
+    assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+
+    // Nothing was kept: files enter the library only through the ordinary import.
+    for directory in ["staging", "originals"] {
+        let entries = std::fs::read_dir(library.path().join(directory)).unwrap();
+        assert_eq!(entries.count(), 0, "{directory}");
+    }
+
+    // Where the redirect leads is the app.
+    let landed = request(&router, Method::GET, "/?shared=failed").await;
+    assert_eq!(landed.status, StatusCode::OK);
+    assert_eq!(landed.body, INDEX);
 }

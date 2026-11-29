@@ -17,7 +17,10 @@ import { ArtworkViewer } from "./viewer/ArtworkViewer";
 export function createQueryClient(): QueryClient {
   return new QueryClient({
     defaultOptions: {
+      // The server is at home, often on this very machine: "no internet" says nothing about reaching it.
+      mutations: { networkMode: "always" },
       queries: {
+        networkMode: "always",
         // One home server, one family: data changes when someone here changes it.
         staleTime: 30_000,
         refetchOnWindowFocus: false,

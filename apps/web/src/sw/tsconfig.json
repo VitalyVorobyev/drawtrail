@@ -1,0 +1,9 @@
+{
+  // The service worker runs outside a page: it is checked against the worker's globals, not the DOM's.
+  "extends": "@vitavision/config-ts/tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ES2022", "WebWorker", "WebWorker.Iterable"],
+    "types": []
+  },
+  "include": ["."]
+}
