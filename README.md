@@ -10,7 +10,7 @@ The first and only customer is the developer's own family. Working name; not leg
 
 ## Status
 
-Milestones M0 and M1 in progress. The server works: library directory and database, content-addressed media store, thumbnails and previews, and the JSON API of the Studio (details, pages, corrections, favourites, tags, stories, comments, trash, profiles). It serves the built web app. The web app is being built. Next: [docs/BACKLOG.md](docs/BACKLOG.md).
+Milestones M0 and M1 in progress. The server works: library directory and database, content-addressed media store, thumbnails and previews, and the JSON API of the Studio (details, pages, corrections, favourites, tags, stories, comments, trash, profiles). It serves the built web app. The web app has its own look (light and dark), a profile picker, the Studio wall (a virtualised grid of every work), import by drag-and-drop or file picker, and a full-screen viewer with zoom, pan and previous / next. Worlds and Exhibitions are empty states; titles, dates and the rest of the Studio API have no UI yet. Next: [docs/BACKLOG.md](docs/BACKLOG.md).
 
 ## Documents
 
@@ -29,6 +29,13 @@ Milestones M0 and M1 in progress. The server works: library directory and databa
 
 ```
 apps/web                  React web app
+  src/styles/tokens.css   design tokens: the only file with raw colours
+  src/messages.ts         every user-facing string (ADR 0011)
+  src/api                 typed fetch wrapper, queries, generated contract
+  src/ui                  own primitives: Button, Sheet, Toaster, EmptyState
+  src/shell, src/profile  app frame and navigation; who is acting
+  src/studio              the wall and import
+  src/viewer              full-screen detail view
 crates/drawtrail-server   Rust server: API, media store, serves the web app
 tools/api-types           isolated toolchain that generates TypeScript types from the API (ADR 0006)
 docs/                     product, design, decisions, backlog
@@ -49,7 +56,7 @@ bun install
 |---|---|
 | Run the server (port 4780, library in `./library`) | `cargo run -p drawtrail-server` |
 | Build the web app and run the server that serves it (open `http://127.0.0.1:4780`) | `bun run build && cargo run --release -p drawtrail-server` |
-| Run the web app with hot reload (proxies `/api` to the server) | `bun run dev` |
+| Run the web app with hot reload on port 5173 (proxies `/api` to the server; start the server first) | `bun run dev` |
 | All web checks: lint, format, types, tests, build | `bun run check` |
 | Individual web checks | `bun run lint` · `bun run format:check` · `bun run typecheck` · `bun run test` · `bun run build` |
 | Apply formatting | `bun run format` · `cargo fmt` |

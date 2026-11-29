@@ -1,0 +1,64 @@
+import { useEffect, useMemo, useRef } from "react";
+
+import type { ArtworkSummary } from "../api/types";
+import { t } from "../messages";
+import { Tile } from "./Tile";
+import { useWallViewport } from "./useWallViewport";
+import { layoutWall, targetRowHeight, tileAspect, visibleRows } from "./wallLayout";
+
+/** Space between drawings, in CSS pixels. */
+export const WALL_GAP = 6;
+/** Ask for the next page when this many rows are left below the screen. */
+const ROWS_AHEAD = 6;
+
+export interface WallProps {
+  works: readonly ArtworkSummary[];
+  /** There are more works on the server. */
+  hasMore: boolean;
+  /** Called when the visible rows get near the end of what is loaded. */
+  onNearEnd: () => void;
+}
+
+/**
+ * The wall: justified rows of drawings that scroll with the page.
+ *
+ * Every row is positioned from the works' known pixel sizes, so nothing moves when images
+ * arrive, and only the rows near the screen are in the document, so a wall of thousands
+ * costs the same as a wall of dozens.
+ */
+export function Wall({ works, hasMore, onNearEnd }: WallProps) {
+  const ref = useRef<HTMLUListElement>(null);
+  const { width, top, bottom } = useWallViewport(ref);
+
+  const layout = useMemo(
+    () =>
+      layoutWall(
+        works.map((work) => tileAspect(work.cover)),
+        { width, targetHeight: targetRowHeight(width), gap: WALL_GAP },
+      ),
+    [works, width],
+  );
+  const [start, end] = visibleRows(layout.rows, top, bottom);
+
+  const nearEnd = hasMore && layout.rows.length > 0 && end >= layout.rows.length - ROWS_AHEAD;
+  useEffect(() => {
+    if (nearEnd) onNearEnd();
+  }, [nearEnd, onNearEnd, works.length]);
+
+  return (
+    <ul
+      ref={ref}
+      aria-label={t("wall.label")}
+      data-rows={layout.rows.length}
+      className="relative w-full"
+      style={{ height: layout.height || undefined }}
+    >
+      {layout.rows.slice(start, end).flatMap((row) =>
+        row.tiles.map((tile) => {
+          const work = works[tile.index];
+          return work ? <Tile key={work.id} work={work} left={tile.left} top={row.top} width={tile.width} height={row.height} /> : null;
+        }),
+      )}
+    </ul>
+  );
+}
