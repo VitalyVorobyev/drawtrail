@@ -1,6 +1,6 @@
 use std::process::ExitCode;
 
-use drawtrail_server::{AppState, Config, app, openapi_json};
+use drawtrail_server::{AppState, Config, app, openapi_json, web::with_web_app};
 use tokio::net::TcpListener;
 
 #[tokio::main]
@@ -34,7 +34,20 @@ async fn serve(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         config.library_dir.display()
     );
 
-    axum::serve(listener, app(state.clone()))
+    let router = match &config.web_dir {
+        Some(web_dir) => {
+            println!(
+                "drawtrail-server serving the web app from {}",
+                web_dir.display()
+            );
+            with_web_app(app(state.clone()), web_dir)
+        }
+        None => {
+            println!("drawtrail-server: no web app directory, serving the API only");
+            app(state.clone())
+        }
+    };
+    axum::serve(listener, router)
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
         })

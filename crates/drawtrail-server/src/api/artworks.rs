@@ -1,37 +1,46 @@
+//! Artworks as the API shows them: the wall (list) and one work with everything attached.
+
+use std::collections::BTreeMap;
+
 use axum::{
     Json,
-    extract::{
-        Multipart, Path, Query, State,
-        multipart::{MultipartError, MultipartRejection},
-        rejection::QueryRejection,
-    },
-    http::StatusCode,
+    extract::{Path, Query, State, rejection::QueryRejection},
 };
 use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 use utoipa::{IntoParams, ToSchema};
-use uuid::Uuid;
 
-use super::ActingProfile;
+use super::{
+    ActingProfile, existing_artwork, parse_id,
+    stories::{self, Comment, Story},
+    tags::{self, ArtworkTag},
+};
 use crate::{
+    correction::Correction,
     dates::{DatePrecision, PartialDate},
-    db,
     derivatives::RECIPE_VERSION,
     error::{ApiError, ErrorBody},
-    import::{self, NewArtwork, Origin},
-    media::{StagedFile, sniff_image_mime},
+    import::Origin,
     state::AppState,
 };
 
 const DEFAULT_PAGE_SIZE: u32 = 60;
 const MAX_PAGE_SIZE: u32 = 200;
-const MAX_FILENAME_CHARS: usize = 255;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ArtworkState {
     InProgress,
     Finished,
+}
+
+impl ArtworkState {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::InProgress => "in_progress",
+            Self::Finished => "finished",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
@@ -47,12 +56,17 @@ pub enum MediaRole {
 /// The image that represents an artwork in a grid. Dimensions allow layout before loading.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct Cover {
+    /// The page the cover shows.
+    pub page_id: String,
+    /// Hash of the imported file.
     pub sha256: String,
-    /// Pixel size of the original after orientation; null when it could not be read.
+    /// Pixel size of the picture the URLs show: the corrected one when the page has a
+    /// correction recipe, else the original after orientation. Null when it could not be read.
     #[schema(required = true)]
     pub width: Option<u32>,
     #[schema(required = true)]
     pub height: Option<u32>,
+    /// Corrected when the page has a recipe. Changes whenever the recipe changes.
     pub thumbnail_url: String,
     pub preview_url: String,
 }
@@ -69,14 +83,20 @@ pub struct ArtworkSummary {
     pub page_count: u32,
     #[schema(required = true)]
     pub cover: Option<Cover>,
+    /// Whether the acting profile marked it as a favourite.
+    pub is_favorite: bool,
     /// When the artwork entered the library. Never a creation date.
     pub created_at: String,
+    /// Set while the artwork is in the trash.
+    #[schema(required = true)]
+    pub trashed_at: Option<String>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ArtworkList {
     pub items: Vec<ArtworkSummary>,
-    /// Pass as `cursor` to get the next page; null on the last page.
+    /// Pass as `cursor` (with the same `sort` and filters) to get the next page; null on the
+    /// last page.
     #[schema(required = true)]
     pub next_cursor: Option<String>,
 }
@@ -91,18 +111,22 @@ pub struct Asset {
     /// As uploaded. Metadata only.
     #[schema(required = true)]
     pub original_filename: Option<String>,
+    /// Pixel size of the imported image after orientation, before any correction.
     #[schema(required = true)]
     pub width: Option<u32>,
     #[schema(required = true)]
     pub height: Option<u32>,
     pub imported_by: String,
     pub imported_at: String,
+    /// The imported bytes, untouched.
     pub original_url: String,
-    /// Present for image roles.
+    /// Present for image roles. Always the image as imported, never the corrected one.
     #[schema(required = true)]
     pub thumbnail_url: Option<String>,
     #[schema(required = true)]
     pub preview_url: Option<String>,
+    /// Other artworks (outside the trash) that use the same bytes. Flagged for review; never merged.
+    pub duplicate_of: Vec<String>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -111,9 +135,19 @@ pub struct Page {
     pub position: u32,
     #[schema(required = true)]
     pub label: Option<String>,
-    /// Correction recipe (corners, quarter turns, version); null when none is set.
-    #[schema(value_type = Option<Object>, required = true)]
-    pub correction: Option<serde_json::Value>,
+    /// Correction recipe; null when none is set.
+    #[schema(required = true)]
+    pub correction: Option<Correction>,
+    /// Pixel size of the page as shown: corrected when a recipe is set.
+    #[schema(required = true)]
+    pub width: Option<u32>,
+    #[schema(required = true)]
+    pub height: Option<u32>,
+    /// The page as shown: corrected when a recipe is set. The URL changes with the recipe.
+    #[schema(required = true)]
+    pub thumbnail_url: Option<String>,
+    #[schema(required = true)]
+    pub preview_url: Option<String>,
     pub assets: Vec<Asset>,
 }
 
@@ -140,10 +174,34 @@ pub struct ArtworkDetail {
     pub trashed_at: Option<String>,
     pub created_by: String,
     pub created_at: String,
+    /// Who last changed the artwork or its pages; null until someone does.
+    #[schema(required = true)]
+    pub updated_by: Option<String>,
     pub updated_at: String,
+    /// Whether the acting profile marked it as a favourite.
+    pub is_favorite: bool,
+    pub tags: Vec<ArtworkTag>,
+    /// The artist's own words. Never mixed with comments.
+    #[schema(required = true)]
+    pub story: Option<Story>,
+    /// Remarks by any profile, oldest first.
+    pub comments: Vec<Comment>,
     pub pages: Vec<Page>,
     /// Assets attached to the artwork as a whole rather than to a page.
     pub assets: Vec<Asset>,
+    /// Other artworks (outside the trash) that share a file with this one.
+    pub duplicate_of: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ArtworkSort {
+    /// Newest import first.
+    #[default]
+    Imported,
+    /// Latest creation date first, by the earliest day each approximate date allows. Works
+    /// with an unknown date come last, as a group, newest import first.
+    Created,
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
@@ -155,26 +213,20 @@ pub struct ListQuery {
     pub limit: Option<u32>,
     /// Only works by this profile.
     pub artist: Option<String>,
+    /// Default `imported`.
+    #[param(inline)]
+    pub sort: Option<ArtworkSort>,
+    /// `true`: only favourites of the acting profile.
+    pub favorite: Option<bool>,
+    /// Only works with this tag label (case-insensitive).
+    pub tag: Option<String>,
 }
 
-/// Multipart form of `POST /api/artworks`.
-#[derive(ToSchema)]
-#[allow(dead_code)]
-pub struct ArtworkUpload {
-    /// Profile ID of the artist.
-    artist_id: String,
-    /// Defaults to `paper`.
-    origin: Option<Origin>,
-    /// One image file.
-    #[schema(value_type = String, format = Binary)]
-    file: Vec<u8>,
-}
-
-pub fn thumbnail_url(sha256: &str) -> String {
+pub(crate) fn thumbnail_url(sha256: &str) -> String {
     format!("/api/media/{sha256}/thumb?v={RECIPE_VERSION}")
 }
 
-pub fn preview_url(sha256: &str) -> String {
+pub(crate) fn preview_url(sha256: &str) -> String {
     format!("/api/media/{sha256}/preview?v={RECIPE_VERSION}")
 }
 
@@ -182,7 +234,7 @@ fn original_url(sha256: &str) -> String {
     format!("/api/media/{sha256}/original")
 }
 
-fn corrupt(what: &'static str) -> ApiError {
+pub(crate) fn corrupt(what: &'static str) -> ApiError {
     ApiError::internal("stored value", what)
 }
 
@@ -219,9 +271,46 @@ fn parse_role(text: &str) -> Result<MediaRole, ApiError> {
     }
 }
 
-/// A UUID in the canonical form used for stored IDs, or nothing.
-fn parse_id(text: &str) -> Option<String> {
-    Uuid::try_parse(text).ok().map(|id| id.to_string())
+pub(crate) fn parse_correction(json: Option<&str>) -> Result<Option<Correction>, ApiError> {
+    json.map(|json| Correction::from_json(json).ok_or_else(|| corrupt("correction")))
+        .transpose()
+}
+
+/// A page's picture as it is shown: size and URLs of the corrected image when the page has a
+/// recipe, of the imported image otherwise.
+struct Shown {
+    width: Option<u32>,
+    height: Option<u32>,
+    thumbnail_url: String,
+    preview_url: String,
+}
+
+impl Shown {
+    fn new(
+        page_id: &str,
+        sha256: &str,
+        size: (Option<u32>, Option<u32>),
+        correction: Option<&Correction>,
+    ) -> Self {
+        match correction {
+            Some(correction) => {
+                let (width, height) = correction.size();
+                let key = correction.key();
+                Self {
+                    width: Some(width),
+                    height: Some(height),
+                    thumbnail_url: format!("/api/pages/{page_id}/thumb?c={key}"),
+                    preview_url: format!("/api/pages/{page_id}/preview?c={key}"),
+                }
+            }
+            None => Self {
+                width: size.0,
+                height: size.1,
+                thumbnail_url: thumbnail_url(sha256),
+                preview_url: preview_url(sha256),
+            },
+        }
+    }
 }
 
 #[derive(FromRow)]
@@ -234,7 +323,11 @@ struct SummaryRow {
     created_date: Option<String>,
     created_date_precision: String,
     created_at: String,
+    trashed_at: Option<String>,
     page_count: i64,
+    is_favorite: bool,
+    cover_page_id: Option<String>,
+    cover_correction: Option<String>,
     cover_sha256: Option<String>,
     cover_width: Option<i64>,
     cover_height: Option<i64>,
@@ -242,88 +335,246 @@ struct SummaryRow {
 
 impl SummaryRow {
     fn into_api(self) -> Result<ArtworkSummary, ApiError> {
+        let cover = match (self.cover_page_id, self.cover_sha256) {
+            (Some(page_id), Some(sha256)) => {
+                let correction = parse_correction(self.cover_correction.as_deref())?;
+                let size = (to_u32(self.cover_width), to_u32(self.cover_height));
+                let shown = Shown::new(&page_id, &sha256, size, correction.as_ref());
+                Some(Cover {
+                    page_id,
+                    sha256,
+                    width: shown.width,
+                    height: shown.height,
+                    thumbnail_url: shown.thumbnail_url,
+                    preview_url: shown.preview_url,
+                })
+            }
+            _ => None,
+        };
         Ok(ArtworkSummary {
             origin: parse_origin(&self.origin)?,
             state: parse_state(&self.state)?,
             created_date: parse_date(self.created_date.as_deref(), &self.created_date_precision)?,
             page_count: u32::try_from(self.page_count).unwrap_or(0),
-            cover: self.cover_sha256.map(|sha256| Cover {
-                width: to_u32(self.cover_width),
-                height: to_u32(self.cover_height),
-                thumbnail_url: thumbnail_url(&sha256),
-                preview_url: preview_url(&sha256),
-                sha256,
-            }),
+            cover,
+            is_favorite: self.is_favorite,
             id: self.id,
             title: self.title,
             artist_id: self.artist_id,
             created_at: self.created_at,
+            trashed_at: self.trashed_at,
         })
     }
 }
 
-/// Newest import first. IDs are UUIDv7, so ID order is import order and the ID is the cursor.
+/// The earliest day a stored partial date allows, as sortable text; NULL when unknown (ADR 0009).
+macro_rules! sort_date {
+    () => {
+        "(CASE a.created_date_precision \
+          WHEN 'year' THEN a.created_date || '-01-01' \
+          WHEN 'month' THEN a.created_date || '-01' \
+          ELSE a.created_date END)"
+    };
+}
+
+/// Word that stands for "no date" in a cursor of the `created` sort.
+const CURSOR_UNKNOWN: &str = "unknown";
+
+/// Where a page of results starts: after the last row of the previous page.
+#[derive(Debug, PartialEq, Eq)]
+enum Cursor {
+    Start,
+    /// `imported`: IDs are UUIDv7, so ID order is import order and the ID is the cursor.
+    AfterId(String),
+    /// `created`: the last row's sort date (none for an unknown date) and ID.
+    AfterDate(Option<String>, String),
+}
+
+impl Cursor {
+    fn parse(text: Option<&str>, sort: ArtworkSort) -> Option<Self> {
+        let Some(text) = text.filter(|text| !text.is_empty()) else {
+            return Some(Self::Start);
+        };
+        match sort {
+            ArtworkSort::Imported => parse_id(text).map(Self::AfterId),
+            ArtworkSort::Created => {
+                let (date, id) = text.split_once('_')?;
+                let id = parse_id(id)?;
+                if date == CURSOR_UNKNOWN {
+                    return Some(Self::AfterDate(None, id));
+                }
+                PartialDate::new(Some(date), DatePrecision::Day).ok()?;
+                Some(Self::AfterDate(Some(date.to_owned()), id))
+            }
+        }
+    }
+
+    /// The cursor that continues after `row`.
+    fn after(row: &ArtworkSummary, sort: ArtworkSort) -> String {
+        match sort {
+            ArtworkSort::Imported => row.id.clone(),
+            ArtworkSort::Created => match row.created_date.earliest() {
+                Some((year, month, day)) => {
+                    format!("{year:04}-{month:02}-{day:02}_{}", row.id)
+                }
+                None => format!("{CURSOR_UNKNOWN}_{}", row.id),
+            },
+        }
+    }
+}
+
+/// What a list request selects.
+pub(crate) struct Selection {
+    pub acting_profile: String,
+    pub trashed: bool,
+    pub artist: Option<String>,
+    pub favorites_only: bool,
+    /// Lower-cased tag label.
+    pub tag_key: Option<String>,
+    pub sort: ArtworkSort,
+    pub cursor: Option<String>,
+    pub limit: Option<u32>,
+}
+
+/// The list statement for one sort order. Statements are literals, so the two variants are
+/// put together at compile time.
+///
 /// The cover is the first image of the cover page (or of the first page when none is chosen).
-const LIST_SQL: &str = "\
-SELECT a.id, a.title, a.artist_id, a.origin, a.state, a.created_date, a.created_date_precision,
-       a.created_at,
-       (SELECT COUNT(*) FROM page p WHERE p.artwork_id = a.id) AS page_count,
-       m.sha256 AS cover_sha256, m.width AS cover_width, m.height AS cover_height
-FROM artwork a
-LEFT JOIN media_asset m ON m.id = (
-    SELECT m2.id FROM media_asset m2
-    WHERE m2.role IN ('original', 'render')
-      AND m2.page_id = COALESCE(
-          a.cover_page_id,
-          (SELECT p.id FROM page p WHERE p.artwork_id = a.id ORDER BY p.position LIMIT 1))
-    ORDER BY m2.id LIMIT 1)
-WHERE a.trashed_at IS NULL
-  AND (?1 IS NULL OR a.artist_id = ?1)
-  AND (?2 IS NULL OR a.id < ?2)
-ORDER BY a.id DESC
-LIMIT ?3";
+/// Parameters: ?1 acting profile, ?2 trashed, ?3 artist, ?4 favourites only, ?5 tag key,
+/// ?6 limit, then the cursor.
+macro_rules! list_sql {
+    ($after_cursor:expr, $order:expr) => {
+        concat!(
+            "SELECT a.id, a.title, a.artist_id, a.origin, a.state, a.created_date, \
+                    a.created_date_precision, a.created_at, a.trashed_at, \
+                    (SELECT COUNT(*) FROM page p WHERE p.artwork_id = a.id) AS page_count, \
+                    EXISTS (SELECT 1 FROM favorite f \
+                            WHERE f.artwork_id = a.id AND f.profile_id = ?1) AS is_favorite, \
+                    cp.id AS cover_page_id, cp.correction AS cover_correction, \
+                    m.sha256 AS cover_sha256, m.width AS cover_width, m.height AS cover_height \
+             FROM artwork a \
+             LEFT JOIN page cp ON cp.id = COALESCE( \
+                 a.cover_page_id, \
+                 (SELECT p.id FROM page p WHERE p.artwork_id = a.id ORDER BY p.position LIMIT 1)) \
+             LEFT JOIN media_asset m ON m.id = ( \
+                 SELECT m2.id FROM media_asset m2 \
+                 WHERE m2.role IN ('original', 'render') AND m2.page_id = cp.id \
+                 ORDER BY m2.id LIMIT 1) \
+             WHERE (a.trashed_at IS NOT NULL) = ?2 \
+               AND (?3 IS NULL OR a.artist_id = ?3) \
+               AND (?4 = 0 OR EXISTS (SELECT 1 FROM favorite f \
+                                      WHERE f.artwork_id = a.id AND f.profile_id = ?1)) \
+               AND (?5 IS NULL OR EXISTS ( \
+                   SELECT 1 FROM artwork_tag l JOIN tag t ON t.id = l.tag_id \
+                   WHERE l.artwork_id = a.id AND t.label_key = ?5)) \
+               AND ",
+            $after_cursor,
+            " ORDER BY ",
+            $order,
+            " LIMIT ?6"
+        )
+    };
+}
+
+/// Newest import first. ?7 is the cursor's ID.
+const LIST_BY_IMPORT: &str = list_sql!("(?7 IS NULL OR a.id < ?7)", "a.id DESC");
+
+/// Dated works first, latest date first; works without a date follow as their own group.
+/// ?7 is the cursor's ID, ?8 its date (NULL when the cursor is inside the undated group).
+const LIST_BY_CREATION: &str = list_sql!(
+    concat!(
+        "(?7 IS NULL OR CASE WHEN ?8 IS NULL THEN ",
+        sort_date!(),
+        " IS NULL AND a.id < ?7 ELSE ",
+        sort_date!(),
+        " IS NULL OR ",
+        sort_date!(),
+        " < ?8 OR (",
+        sort_date!(),
+        " = ?8 AND a.id < ?7) END)"
+    ),
+    concat!(sort_date!(), " IS NULL, ", sort_date!(), " DESC, a.id DESC")
+);
+
+pub(crate) async fn select_artworks(
+    state: &AppState,
+    selection: Selection,
+) -> Result<ArtworkList, ApiError> {
+    let limit = selection.limit.unwrap_or(DEFAULT_PAGE_SIZE);
+    if !(1..=MAX_PAGE_SIZE).contains(&limit) {
+        return Err(ApiError::invalid("limit"));
+    }
+    let sort = selection.sort;
+    let cursor =
+        Cursor::parse(selection.cursor.as_deref(), sort).ok_or(ApiError::invalid("cursor"))?;
+
+    let sql = match sort {
+        ArtworkSort::Imported => LIST_BY_IMPORT,
+        ArtworkSort::Created => LIST_BY_CREATION,
+    };
+    // One extra row tells whether another page exists.
+    let query = sqlx::query_as(sql)
+        .bind(&selection.acting_profile)
+        .bind(selection.trashed)
+        .bind(&selection.artist)
+        .bind(selection.favorites_only)
+        .bind(&selection.tag_key)
+        .bind(i64::from(limit) + 1);
+    let query = match (sort, cursor) {
+        (ArtworkSort::Imported, Cursor::AfterId(id)) => query.bind(Some(id)),
+        (ArtworkSort::Imported, _) => query.bind(None::<String>),
+        (ArtworkSort::Created, Cursor::AfterDate(date, id)) => query.bind(Some(id)).bind(date),
+        (ArtworkSort::Created, _) => query.bind(None::<String>).bind(None::<String>),
+    };
+    let mut rows: Vec<SummaryRow> = query.fetch_all(&state.db).await?;
+
+    let has_more = rows.len() > limit as usize;
+    rows.truncate(limit as usize);
+    let items = rows
+        .into_iter()
+        .map(SummaryRow::into_api)
+        .collect::<Result<Vec<_>, _>>()?;
+    let next_cursor = has_more
+        .then(|| items.last().map(|row| Cursor::after(row, sort)))
+        .flatten();
+    Ok(ArtworkList { items, next_cursor })
+}
 
 #[utoipa::path(
     get,
     path = "/api/artworks",
-    params(ListQuery),
+    params(
+        ListQuery,
+        ("X-Drawtrail-Profile" = Option<String>, Header, description = "Acting profile ID; defaults to the first profile")
+    ),
     responses((status = 200, body = ArtworkList), (status = 400, body = ErrorBody), (status = 500, body = ErrorBody))
 )]
 pub async fn list_artworks(
     State(state): State<AppState>,
+    ActingProfile(acting_profile): ActingProfile,
     query: Result<Query<ListQuery>, QueryRejection>,
 ) -> Result<Json<ArtworkList>, ApiError> {
     let Query(query) = query.map_err(|_| ApiError::invalid("query"))?;
-    let limit = query.limit.unwrap_or(DEFAULT_PAGE_SIZE);
-    if !(1..=MAX_PAGE_SIZE).contains(&limit) {
-        return Err(ApiError::invalid("limit"));
-    }
-    let cursor = match query.cursor.as_deref().filter(|c| !c.is_empty()) {
-        Some(text) => Some(parse_id(text).ok_or(ApiError::invalid("cursor"))?),
-        None => None,
-    };
     let artist = match query.artist.as_deref().filter(|a| !a.is_empty()) {
         Some(text) => Some(parse_id(text).ok_or(ApiError::invalid("artist"))?),
         None => None,
     };
-
-    // One extra row tells whether another page exists.
-    let mut rows: Vec<SummaryRow> = sqlx::query_as(LIST_SQL)
-        .bind(artist)
-        .bind(cursor)
-        .bind(i64::from(limit) + 1)
-        .fetch_all(&state.db)
-        .await?;
-    let has_more = rows.len() > limit as usize;
-    rows.truncate(limit as usize);
-    let next_cursor = has_more
-        .then(|| rows.last().map(|row| row.id.clone()))
-        .flatten();
-    let items = rows
-        .into_iter()
-        .map(SummaryRow::into_api)
-        .collect::<Result<_, _>>()?;
-    Ok(Json(ArtworkList { items, next_cursor }))
+    let tag_key = query
+        .tag
+        .as_deref()
+        .map(tags::label_key)
+        .filter(|key| !key.is_empty());
+    let selection = Selection {
+        acting_profile,
+        trashed: false,
+        artist,
+        favorites_only: query.favorite.unwrap_or(false),
+        tag_key,
+        sort: query.sort.unwrap_or_default(),
+        cursor: query.cursor,
+        limit: query.limit,
+    };
+    select_artworks(&state, selection).await.map(Json)
 }
 
 #[derive(FromRow)]
@@ -343,7 +594,9 @@ struct ArtworkRow {
     trashed_at: Option<String>,
     created_by: String,
     created_at: String,
+    updated_by: Option<String>,
     updated_at: String,
+    is_favorite: bool,
 }
 
 #[derive(FromRow)]
@@ -355,7 +608,7 @@ struct PageRow {
 }
 
 #[derive(FromRow)]
-struct AssetRow {
+pub(crate) struct AssetRow {
     id: String,
     page_id: Option<String>,
     role: String,
@@ -370,7 +623,7 @@ struct AssetRow {
 }
 
 impl AssetRow {
-    fn into_api(self) -> Result<Asset, ApiError> {
+    pub(crate) fn into_api(self, duplicate_of: Vec<String>) -> Result<Asset, ApiError> {
         let role = parse_role(&self.role)?;
         let is_image = matches!(role, MediaRole::Original | MediaRole::Render);
         Ok(Asset {
@@ -381,6 +634,7 @@ impl AssetRow {
             original_url: original_url(&self.sha256),
             thumbnail_url: is_image.then(|| thumbnail_url(&self.sha256)),
             preview_url: is_image.then(|| preview_url(&self.sha256)),
+            duplicate_of,
             id: self.id,
             sha256: self.sha256,
             mime_type: self.mime_type,
@@ -391,13 +645,47 @@ impl AssetRow {
     }
 }
 
-async fn load_artwork(state: &AppState, id: &str) -> Result<ArtworkDetail, ApiError> {
+/// For each file of an artwork, the other artworks outside the trash that use the same bytes.
+async fn duplicates(
+    state: &AppState,
+    artwork_id: &str,
+) -> Result<BTreeMap<String, Vec<String>>, ApiError> {
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        "SELECT DISTINCT m.sha256, other.id \
+         FROM media_asset m \
+         JOIN media_asset o ON o.sha256 = m.sha256 AND o.id <> m.id \
+         LEFT JOIN page op ON op.id = o.page_id \
+         JOIN artwork other ON other.id = COALESCE(o.artwork_id, op.artwork_id) \
+         WHERE (m.artwork_id = ?1 OR m.page_id IN (SELECT id FROM page WHERE artwork_id = ?1)) \
+           AND other.id <> ?1 AND other.trashed_at IS NULL \
+         ORDER BY other.id",
+    )
+    .bind(artwork_id)
+    .fetch_all(&state.db)
+    .await?;
+    let mut by_hash: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (sha256, other) in rows {
+        by_hash.entry(sha256).or_default().push(other);
+    }
+    Ok(by_hash)
+}
+
+/// One artwork with everything attached, as the acting profile sees it.
+pub(crate) async fn load_artwork(
+    state: &AppState,
+    id: &str,
+    acting_profile: &str,
+) -> Result<ArtworkDetail, ApiError> {
     let artwork: ArtworkRow = sqlx::query_as(
         "SELECT id, artist_id, title, origin, created_date, created_date_precision, medium, state, \
          cover_page_id, physical_location, physical_width_mm, physical_height_mm, trashed_at, \
-         created_by, created_at, updated_at FROM artwork WHERE id = ?1",
+         created_by, created_at, updated_by, updated_at, \
+         EXISTS (SELECT 1 FROM favorite f WHERE f.artwork_id = artwork.id AND f.profile_id = ?2) \
+             AS is_favorite \
+         FROM artwork WHERE id = ?1",
     )
     .bind(id)
+    .bind(acting_profile)
     .fetch_optional(&state.db)
     .await?
     .ok_or(ApiError::not_found())?;
@@ -417,19 +705,20 @@ async fn load_artwork(state: &AppState, id: &str) -> Result<ArtworkDetail, ApiEr
     .bind(id)
     .fetch_all(&state.db)
     .await?;
+    let duplicates = duplicates(state, id).await?;
 
     let mut pages = page_rows
         .into_iter()
         .map(|row| {
-            let correction = match row.correction.as_deref() {
-                Some(json) => Some(serde_json::from_str(json).map_err(|_| corrupt("correction"))?),
-                None => None,
-            };
             Ok(Page {
+                correction: parse_correction(row.correction.as_deref())?,
                 id: row.id,
                 position: u32::try_from(row.position).map_err(|_| corrupt("position"))?,
                 label: row.label,
-                correction,
+                width: None,
+                height: None,
+                thumbnail_url: None,
+                preview_url: None,
                 assets: Vec::new(),
             })
         })
@@ -440,11 +729,26 @@ async fn load_artwork(state: &AppState, id: &str) -> Result<ArtworkDetail, ApiEr
             .page_id
             .as_deref()
             .and_then(|page_id| pages.iter_mut().find(|page| page.id == page_id));
+        let duplicate_of = duplicates.get(&row.sha256).cloned().unwrap_or_default();
         match page {
-            Some(page) => page.assets.push(row.into_api()?),
-            None => assets.push(row.into_api()?),
+            Some(page) => page.assets.push(row.into_api(duplicate_of)?),
+            None => assets.push(row.into_api(duplicate_of)?),
         }
     }
+    for page in &mut pages {
+        // Page assets are images; the first one is the page's picture.
+        if let Some(image) = page.assets.first() {
+            let size = (image.width, image.height);
+            let shown = Shown::new(&page.id, &image.sha256, size, page.correction.as_ref());
+            page.width = shown.width;
+            page.height = shown.height;
+            page.thumbnail_url = Some(shown.thumbnail_url);
+            page.preview_url = Some(shown.preview_url);
+        }
+    }
+    let mut duplicate_of: Vec<String> = duplicates.into_values().flatten().collect();
+    duplicate_of.sort();
+    duplicate_of.dedup();
 
     Ok(ArtworkDetail {
         origin: parse_origin(&artwork.origin)?,
@@ -453,6 +757,9 @@ async fn load_artwork(state: &AppState, id: &str) -> Result<ArtworkDetail, ApiEr
             artwork.created_date.as_deref(),
             &artwork.created_date_precision,
         )?,
+        tags: tags::load_artwork_tags(&state.db, id).await?,
+        story: stories::load_story(&state.db, id).await?,
+        comments: stories::load_comments(&state.db, id).await?,
         id: artwork.id,
         title: artwork.title,
         artist_id: artwork.artist_id,
@@ -464,122 +771,69 @@ async fn load_artwork(state: &AppState, id: &str) -> Result<ArtworkDetail, ApiEr
         trashed_at: artwork.trashed_at,
         created_by: artwork.created_by,
         created_at: artwork.created_at,
+        updated_by: artwork.updated_by,
         updated_at: artwork.updated_at,
+        is_favorite: artwork.is_favorite,
         pages,
         assets,
+        duplicate_of,
     })
 }
 
 #[utoipa::path(
     get,
     path = "/api/artworks/{id}",
-    params(("id" = String, Path, description = "Artwork ID")),
+    params(
+        ("id" = String, Path, description = "Artwork ID"),
+        ("X-Drawtrail-Profile" = Option<String>, Header, description = "Acting profile ID; defaults to the first profile")
+    ),
     responses((status = 200, body = ArtworkDetail), (status = 404, body = ErrorBody), (status = 500, body = ErrorBody))
 )]
 pub async fn get_artwork(
     State(state): State<AppState>,
+    ActingProfile(acting_profile): ActingProfile,
     Path(id): Path<String>,
 ) -> Result<Json<ArtworkDetail>, ApiError> {
-    let id = parse_id(&id).ok_or(ApiError::not_found())?;
-    load_artwork(&state, &id).await.map(Json)
+    // Works in the trash can still be looked at, so that they can be recognised and restored.
+    let (id, _trashed) = existing_artwork(&state.db, &id).await?;
+    load_artwork(&state, &id, &acting_profile).await.map(Json)
 }
 
-fn multipart_error(err: &MultipartError) -> ApiError {
-    if err.status() == StatusCode::PAYLOAD_TOO_LARGE {
-        ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "payload_too_large")
-    } else {
-        ApiError::invalid("body")
-    }
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-#[utoipa::path(
-    post,
-    path = "/api/artworks",
-    request_body(content = ArtworkUpload, content_type = "multipart/form-data"),
-    params(("X-Drawtrail-Profile" = Option<String>, Header, description = "Acting profile ID; defaults to the first profile")),
-    responses(
-        (status = 201, body = ArtworkDetail),
-        (status = 400, body = ErrorBody),
-        (status = 413, body = ErrorBody),
-        (status = 415, body = ErrorBody),
-        (status = 500, body = ErrorBody)
-    )
-)]
-pub async fn create_artwork(
-    State(state): State<AppState>,
-    ActingProfile(acting_profile): ActingProfile,
-    multipart: Result<Multipart, MultipartRejection>,
-) -> Result<(StatusCode, Json<ArtworkDetail>), ApiError> {
-    let mut multipart = multipart.map_err(|_| ApiError::invalid("body"))?;
-    let mut artist_id: Option<String> = None;
-    let mut origin: Option<String> = None;
-    let mut file: Option<(StagedFile, Option<String>)> = None;
+    const ID: &str = "0190a000-0000-7000-8000-000000000000";
 
-    while let Some(mut field) = multipart
-        .next_field()
-        .await
-        .map_err(|e| multipart_error(&e))?
-    {
-        match field.name() {
-            Some("artist_id") => {
-                artist_id = Some(field.text().await.map_err(|e| multipart_error(&e))?);
-            }
-            Some("origin") => {
-                origin = Some(field.text().await.map_err(|e| multipart_error(&e))?);
-            }
-            Some("file") => {
-                if file.is_some() {
-                    return Err(ApiError::invalid("file"));
-                }
-                let filename = field
-                    .file_name()
-                    .filter(|name| !name.is_empty())
-                    .map(|name| name.chars().take(MAX_FILENAME_CHARS).collect::<String>());
-                // Streamed to staging chunk by chunk; an error drops (and removes) the partial file.
-                let mut writer = state.media.begin().await?;
-                while let Some(chunk) = field.chunk().await.map_err(|e| multipart_error(&e))? {
-                    writer.write(&chunk).await?;
-                }
-                file = Some((writer.finish().await?, filename));
-            }
-            _ => {}
+    #[test]
+    fn cursors_belong_to_their_sort() {
+        let parse = |text: &str, sort| Cursor::parse(Some(text), sort);
+        assert_eq!(
+            Cursor::parse(None, ArtworkSort::Created),
+            Some(Cursor::Start)
+        );
+        assert_eq!(
+            parse(ID, ArtworkSort::Imported),
+            Some(Cursor::AfterId(ID.to_owned()))
+        );
+        assert_eq!(
+            parse(&format!("2024-07-01_{ID}"), ArtworkSort::Created),
+            Some(Cursor::AfterDate(
+                Some("2024-07-01".to_owned()),
+                ID.to_owned()
+            ))
+        );
+        assert_eq!(
+            parse(&format!("unknown_{ID}"), ArtworkSort::Created),
+            Some(Cursor::AfterDate(None, ID.to_owned()))
+        );
+        for bad in [
+            ID.to_owned(),
+            format!("2024-07_{ID}"),
+            "2024-07-01_x".to_owned(),
+        ] {
+            assert_eq!(parse(&bad, ArtworkSort::Created), None, "{bad}");
         }
+        assert_eq!(parse(&format!("unknown_{ID}"), ArtworkSort::Imported), None);
     }
-
-    let (staged, original_filename) = file.ok_or(ApiError::invalid("file"))?;
-    let artist_id = artist_id
-        .as_deref()
-        .and_then(parse_id)
-        .ok_or(ApiError::invalid("artist_id"))?;
-    let origin = match origin.as_deref() {
-        None | Some("") => Origin::Paper,
-        Some(text) => Origin::parse(text).ok_or(ApiError::invalid("origin"))?,
-    };
-    if staged.size == 0 {
-        return Err(ApiError::invalid("file"));
-    }
-    let mime_type = sniff_image_mime(&staged.head).ok_or(
-        ApiError::new(StatusCode::UNSUPPORTED_MEDIA_TYPE, "unsupported_media_type")
-            .with_field("file"),
-    )?;
-    if !db::profile_exists(&state.db, &artist_id).await? {
-        return Err(ApiError::unknown_profile("artist_id"));
-    }
-
-    let artwork_id = import::create_artwork(
-        &state,
-        staged,
-        NewArtwork {
-            artist_id,
-            origin,
-            acting_profile,
-            original_filename,
-            mime_type,
-        },
-    )
-    .await?;
-    Ok((
-        StatusCode::CREATED,
-        Json(load_artwork(&state, &artwork_id).await?),
-    ))
 }

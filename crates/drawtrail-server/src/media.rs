@@ -137,6 +137,16 @@ impl MediaStore {
         staged.committed = true;
         Ok(target)
     }
+
+    /// Removes an original from disk. Only for a file no asset row refers to any more.
+    /// Returns whether a file was there.
+    pub async fn remove(&self, sha256: &str) -> io::Result<bool> {
+        match fs::remove_file(self.original_path(sha256)).await {
+            Ok(()) => Ok(true),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(err) => Err(err),
+        }
+    }
 }
 
 impl StagingWriter {
@@ -219,6 +229,62 @@ pub fn sniff_image_mime(head: &[u8]) -> Option<&'static str> {
     image::guess_format(head)
         .ok()
         .map(|format| format.to_mime_type())
+}
+
+/// Content type for a file that is kept as opaque bytes.
+pub const MIME_OCTET_STREAM: &str = "application/octet-stream";
+
+fn is_ebml(head: &[u8]) -> bool {
+    head.starts_with(&[0x1a, 0x45, 0xdf, 0xa3])
+}
+
+/// The major brand of an ISO base media file (MP4, M4A, QuickTime), if this is one.
+fn iso_brand(head: &[u8]) -> Option<&[u8]> {
+    (head.len() >= 12 && &head[4..8] == b"ftyp" && !is_heic(head)).then(|| &head[8..12])
+}
+
+/// Recognises a sound recording from its first bytes. WebM and MP4 containers are taken as
+/// audio here: the caller knows the file was offered as a recording.
+pub fn sniff_audio_mime(head: &[u8]) -> Option<&'static str> {
+    if is_ebml(head) {
+        return Some("audio/webm");
+    }
+    if iso_brand(head).is_some() {
+        return Some("audio/mp4");
+    }
+    if head.starts_with(b"OggS") {
+        return Some("audio/ogg");
+    }
+    if head.starts_with(b"fLaC") {
+        return Some("audio/flac");
+    }
+    if head.starts_with(b"caff") {
+        return Some("audio/x-caf");
+    }
+    if head.len() >= 12 && head.starts_with(b"RIFF") && &head[8..12] == b"WAVE" {
+        return Some("audio/wav");
+    }
+    if head.starts_with(b"ID3") {
+        return Some("audio/mpeg");
+    }
+    match head {
+        // Frame sync, then the layer bits: 00 is AAC in ADTS, anything else MPEG audio.
+        [0xff, second, ..] if second & 0xf6 == 0xf0 => Some("audio/aac"),
+        [0xff, second, ..] if second & 0xe0 == 0xe0 && second & 0x06 != 0 => Some("audio/mpeg"),
+        _ => None,
+    }
+}
+
+/// Recognises a video from its first bytes.
+pub fn sniff_video_mime(head: &[u8]) -> Option<&'static str> {
+    if is_ebml(head) {
+        return Some("video/webm");
+    }
+    match iso_brand(head) {
+        Some(b"qt  ") => Some("video/quicktime"),
+        Some(_) => Some("video/mp4"),
+        None => None,
+    }
 }
 
 fn is_heic(head: &[u8]) -> bool {
@@ -335,5 +401,32 @@ mod tests {
         );
         assert_eq!(sniff_image_mime(b"#!/bin/sh\necho hello\n"), None);
         assert_eq!(sniff_image_mime(b""), None);
+    }
+
+    #[test]
+    fn recognises_recordings_and_videos_by_content() {
+        let mp4 = b"\0\0\0\x18ftypisom\0\0\0\0";
+        let webm = b"\x1a\x45\xdf\xa3\x01\0\0\0";
+        assert_eq!(sniff_audio_mime(webm), Some("audio/webm"));
+        assert_eq!(sniff_audio_mime(mp4), Some("audio/mp4"));
+        assert_eq!(sniff_audio_mime(b"OggS\0\x02"), Some("audio/ogg"));
+        assert_eq!(
+            sniff_audio_mime(b"RIFF\x24\0\0\0WAVEfmt "),
+            Some("audio/wav")
+        );
+        assert_eq!(sniff_audio_mime(b"ID3\x04\0"), Some("audio/mpeg"));
+        assert_eq!(sniff_audio_mime(b"\xff\xfb\x90\0"), Some("audio/mpeg"));
+        assert_eq!(sniff_audio_mime(b"\xff\xf1\x50\x80"), Some("audio/aac"));
+        assert_eq!(sniff_audio_mime(b"\x89PNG\r\n\x1a\n"), None);
+        assert_eq!(sniff_audio_mime(b"\0\0\0\x18ftypheic\0\0\0\0"), None);
+        assert_eq!(sniff_audio_mime(b"plain text"), None);
+
+        assert_eq!(sniff_video_mime(mp4), Some("video/mp4"));
+        assert_eq!(sniff_video_mime(webm), Some("video/webm"));
+        assert_eq!(
+            sniff_video_mime(b"\0\0\0\x14ftypqt  \0\0\0\0"),
+            Some("video/quicktime")
+        );
+        assert_eq!(sniff_video_mime(b"OggS\0\x02"), None);
     }
 }

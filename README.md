@@ -10,7 +10,7 @@ The first and only customer is the developer's own family. Working name; not leg
 
 ## Status
 
-Milestone M0 in progress. The server core works: library directory and database, content-addressed media store, thumbnails and previews, and the JSON API. The web app is still a placeholder. Next: the rest of M0 in [docs/BACKLOG.md](docs/BACKLOG.md).
+Milestones M0 and M1 in progress. The server works: library directory and database, content-addressed media store, thumbnails and previews, and the JSON API of the Studio (details, pages, corrections, favourites, tags, stories, comments, trash, profiles). It serves the built web app. The web app is being built. Next: [docs/BACKLOG.md](docs/BACKLOG.md).
 
 ## Documents
 
@@ -48,6 +48,7 @@ bun install
 | Task | Command |
 |---|---|
 | Run the server (port 4780, library in `./library`) | `cargo run -p drawtrail-server` |
+| Build the web app and run the server that serves it (open `http://127.0.0.1:4780`) | `bun run build && cargo run --release -p drawtrail-server` |
 | Run the web app with hot reload (proxies `/api` to the server) | `bun run dev` |
 | All web checks: lint, format, types, tests, build | `bun run check` |
 | Individual web checks | `bun run lint` · `bun run format:check` · `bun run typecheck` · `bun run test` · `bun run build` |
@@ -74,14 +75,31 @@ All under `/api`. Errors are `{ "code": "...", "field": "..." }`. The full contr
 |---|---|
 | `GET /health` | Liveness and version |
 | `GET /library` | Library ID, name and role |
-| `GET /profiles` · `POST /profiles` | List and add profiles |
-| `GET /artworks?cursor=&limit=&artist=` | Works, newest import first, without the trash; each with cover hash, pixel size and thumbnail URL |
-| `GET /artworks/{id}` | One work with its pages and assets |
+| `GET /profiles` · `POST /profiles` · `PATCH /profiles/{id}` | List, add and edit profiles (name, kind, birth date) |
+| `PUT /profiles/{id}/pin` · `POST /profiles/{id}/verify-pin` | Set, change or remove an adult's PIN (4 to 8 digits); check one. Only `has_pin` is ever returned |
+| `GET /artworks?cursor=&limit=&artist=&sort=&favorite=&tag=` | The wall, without the trash. `sort=imported` (default, newest import first) or `created` (latest creation date first, unknown dates last as their own group). Each work has its cover: hash, pixel size, thumbnail URL |
+| `GET /artworks/{id}` | One work with pages, assets, tags, story, comments and `duplicate_of` |
 | `POST /artworks` | Multipart `file` + `artist_id` (+ `origin`): a new one-page work. Up to 512 MB, streamed to disk |
+| `PATCH /artworks/{id}` | Title, creation date and precision, medium, state, origin, artist, cover page, where the paper is and its size |
+| `DELETE /artworks/{id}` · `POST /artworks/{id}/restore` | Move to the trash; take back out |
+| `POST /artworks/{id}/pages` · `PUT /artworks/{id}/pages/order` | Add a page (multipart `file`, `label`); reorder all pages |
+| `PATCH /pages/{id}` · `DELETE /pages/{id}` | Page label; remove a page (not the last one) |
+| `PUT /pages/{id}/correction` · `DELETE …` | Set or reset the correction recipe: four corners and quarter turns |
+| `GET /pages/{id}/thumb` · `/preview` | The page as shown: corrected when it has a recipe |
+| `POST /artworks/{id}/assets` · `DELETE /assets/{id}` | Attach a file (multipart `role` = `native_source`, `timelapse` or `audio`, + `file`); take it off |
+| `PUT /artworks/{id}/favorite` · `DELETE …` | The acting profile's favourite |
+| `PUT /artworks/{id}/tags` · `GET /tags` | Set a work's tags by label; all tags with counts |
+| `PUT /artworks/{id}/story` · `GET /artworks/{id}/story/revisions` | The artist's story (text and/or a recording); its earlier versions |
+| `GET /artworks/{id}/comments` · `POST …` · `DELETE /comments/{id}` | Comments by any profile; the author deletes their own |
+| `GET /trash` · `POST /trash/empty` | Works in the trash; empty it (adult profile, with its PIN if it has one) |
 | `GET /media/{sha256}/original` | The imported bytes, with range support |
 | `GET /media/{sha256}/thumb` · `/preview` | JPEG derivatives (about 400 px and 2000 px), made on demand |
 
-The acting profile is the `X-Drawtrail-Profile` request header (a profile ID); without it the first profile acts.
+The acting profile is the `X-Drawtrail-Profile` request header (a profile ID); without it the first profile acts. It decides whose favourites are shown and who is recorded as author; it is not a security mechanism.
+
+Use the URLs the API returns rather than building them. A page's and a cover's `thumbnail_url` and `preview_url` show the corrected picture when the page has a recipe, and change whenever the recipe changes, so they can be cached forever; an asset's URLs and `/original` always show the image as imported.
+
+Emptying the trash deletes the works in it for good. A file leaves the disk only when no other artwork uses the same bytes.
 
 HEIC thumbnails and previews need macOS (the server uses `/usr/bin/sips`); elsewhere HEIC files are stored and served but have no derivatives. See ADR 0003.
 
@@ -91,6 +109,7 @@ Settings (environment variables):
 |---|---|---|
 | `DRAWTRAIL_LIBRARY` | `./library` | Library directory: database and media. Created if missing. The default is git-ignored; keep a real library outside the repository |
 | `DRAWTRAIL_ADDR` | `127.0.0.1:4780` | Address the server listens on |
+| `DRAWTRAIL_WEB_DIR` | `apps/web/dist` if it exists | Directory with the built web app (`bun run build`). Served at `/` with `index.html` for the app's own routes. Without it the server is the API only |
 | `DRAWTRAIL_SERVER` | `http://127.0.0.1:4780` | Where the dev web server proxies `/api` |
 
 ## Privacy
