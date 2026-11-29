@@ -254,10 +254,10 @@ export function StudioPage() {
               }
               return (
                 <section key={block.key} aria-labelledby={headingId} className={index > 0 ? "mt-5" : undefined}>
-                  {/* Stays under the top bar while its drawings scroll past. */}
+                  {/* Stays under the top bar (which is taller under a notch) while its drawings scroll past. */}
                   <h2
                     id={headingId}
-                    className="sticky top-(--bar-height) z-10 -mx-2 flex items-center gap-2 bg-paper/92 px-3 py-2 text-lead backdrop-blur-md sm:-mx-3 sm:px-4"
+                    className="sticky top-[calc(var(--bar-height)+env(safe-area-inset-top))] z-10 -mx-2 flex items-center gap-2 bg-paper/92 px-3 py-2 text-lead backdrop-blur-md sm:-mx-3 sm:px-4"
                   >
                     <TagDot color={block.heading.tag?.color} className="size-3" />
                     <span className="min-w-0 truncate">{block.heading.title}</span>
