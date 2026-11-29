@@ -12,7 +12,7 @@ A ticket marked **API done** has its server side finished and tested (endpoints 
 |---|---|---|
 | Q3 | Which apps does he draw in digitally, and what do they export (image, project file, time-lapse)? | M1-4 |
 | Q4 | Roughly how large is the paper backlog, and is it already photographed? | M1-3 |
-| Q5 | Interface language: English only, or a second language for him? | M5 |
+| Q5 | Interface language: English only, or a second language for him? | Nothing yet |
 
 ## Spikes
 
@@ -42,21 +42,21 @@ A ticket marked **API done** has its server side finished and tested (endpoints 
 | M1-15 | A story can be emptied: `PUT /artworks/{id}/story` refuses a story with neither text nor recording, so the web app cannot clear one that was written by mistake (the previous version would still be kept) | Clearing a story works and keeps the revision |
 | M1-16 | A full-resolution rendition of a corrected page, for deep zoom. Today a straightened page stops at the 2000 px preview, because the original is the photo before straightening | Zooming into a corrected page shows pencil lines as sharply as an uncorrected one |
 
-## M2 — Worlds (coarse)
+### Tags (M1)
 
-- Lore entities: create, edit, portrait, parent world.
-- Mark appearances from the artwork view; reference sheets.
-- Entity page with appearances in time order; lore notes as stories.
-- Series; typed links between works.
-- Look at worldbuilding tools for interaction ideas before designing (see CONCEPT_REVIEW).
+The tag system is built on both sides: filter by several tags, the drawings without tags, group by tag, select and tag in bulk, the Tags page with rename, colour, cover, merge and delete. Left:
 
-## M3 — Exhibitions (coarse)
+| ID | Goal | Done when |
+|---|---|---|
+| M1-17 | Tags on the real devices: long press to select on the iPad and the phone (iOS Safari has its own long-press behaviour for links and images), the tag sheet with the on-screen keyboard open, the filter bar on the phone | The family has tagged a batch on the iPad without a workaround; what was awkward is fixed or written down |
+| M1-18 | Moving many drawings to the trash is one request per drawing. Fine for dozens; a single bulk request would be kinder for hundreds | Trashing 300 selected drawings is one request, all or nothing |
+| M1-19 | Labels are compared trimmed and lower-cased, not Unicode-normalised: the same word typed as composed and as decomposed characters would be two tags. Not seen from the family's keyboards yet | Decide from real labels: normalise (NFC) on the way in, or leave |
 
-- Exhibition editor: pick, order, wall text, audio guide.
-- Presentation mode and remote control from a second device.
-- Export as PDF and as a self-contained folder.
+## On hold
 
-## M4 — Rediscovery and hardening (coarse)
+Worlds and Exhibitions (the M2 and M3 of the first concept) are on hold and have no tickets: they are to be designed from real use of the Studio. See [ROADMAP](ROADMAP.md#on-hold-worlds-and-exhibitions).
+
+## Later, after real use (coarse)
 
 - Full-text search.
 - Timeline by year and by age; then-and-now comparison.

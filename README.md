@@ -2,7 +2,7 @@
 
 **Every drawing tells a story.**
 
-DrawTrail is a young artist's studio and lore book, backed by a private family archive. It keeps photographed paper drawings and digital artwork, the artist's own stories about them, the characters and worlds that run through them, and the exhibitions he curates.
+DrawTrail is a young artist's studio, backed by a private family archive. It keeps photographed paper drawings and digital artwork, the artist's own stories about them, and the tags the family sorts them with.
 
 It runs on one computer at home. No account, no cloud, no internet needed.
 
@@ -12,7 +12,15 @@ The first and only customer is the developer's own family. Working name; not leg
 
 Milestones M0 and M1 in progress. The server works: library directory and database, content-addressed media store, thumbnails and previews, and the JSON API of the Studio (details, pages, corrections, favourites, tags, stories, comments, trash, profiles). It exports and restores the library, checks its integrity, runs as a read-only replica of another server, and installs as a service on a Mac ([docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)). It serves the built web app.
 
-The web app is the Studio: the wall (a virtualised grid of every work) with sorting by date added or date made and filters for favourites, artist and tag kept in the address; capture from a phone's camera with a quick review; import of files and folders with duplicates flagged; and a page for each work with the drawing on a zoomable stage and, beside it, title, approximate date, medium, state, tags, the artist's story in words or as a recording, comments, pages, and the project file and time-lapse. Photos are straightened and cropped with four corners; the original is kept. There is a trash with undo, profiles with an optional PIN for grown-ups, a light and a dark look, and on a replica a banner with the state of the copy and no way to change anything. The app is the Studio only for now: Worlds and Exhibitions are on hold until their mechanics are designed, and any other address leads back to the wall. The app installs on a phone or tablet from the browser ([ADR 0013](docs/adr/0013-installable-web-app.md)): a home-screen icon, its own window, a "Photograph" shortcut, and on Android "Share → DrawTrail" from the gallery into the ordinary import list. A service worker keeps the app's own files on the device, so it opens at once and says so itself when the home server is out of reach; it never stores the library, and a new version announces itself with a Reload button. Recording in the page, the camera, touch gestures and everything about the installed app (Android Chrome, iOS Safari, the share sheet, Tailscale's HTTPS) have been tried in desktop browsers only, not yet on the family's phones and iPad: [first run on each device](docs/DEPLOYMENT.md#first-run-on-each-device). Next: [docs/BACKLOG.md](docs/BACKLOG.md).
+The web app is the Studio: the wall (a virtualised grid of every work) with sorting by date added or date made and filters for favourites, artist, any number of tags at once and "without tags", all kept in the address; capture from a phone's camera with a quick review; import of files and folders with duplicates flagged; and a page for each work with the drawing on a zoomable stage and, beside it, title, approximate date, medium, state, tags, the artist's story in words or as a recording, comments, pages, and the project file and time-lapse. Photos are straightened and cropped with four corners; the original is kept. There is a trash with undo, profiles with an optional PIN for grown-ups, a light and a dark look, and on a replica a banner with the state of the copy and no way to change anything.
+
+Tags are the family's way of grouping, flat and free-form. Drawings are selected on the wall (a Select button, a long press, Shift for a range) and tagged together in a sheet that shows each tag as on all, on some or on none of them; the selection can also go to the trash, with undo. The wall can be grouped by tag, a section per tag under a heading that stays in sight. A Tags page shows every tag as a card with its cover, colour and number of drawings, opens the wall narrowed to a tag, and is where a tag is renamed, coloured, given a cover, merged into another or deleted (the drawings always stay).
+
+The app is the Studio with its tags for now: Worlds and Exhibitions are on hold, to be designed from real use ([docs/PRODUCT.md](docs/PRODUCT.md)), and any other address leads back to the wall.
+
+The app installs on a phone or tablet from the browser ([ADR 0013](docs/adr/0013-installable-web-app.md)): a home-screen icon, its own window, a "Photograph" shortcut, and on Android "Share → DrawTrail" from the gallery into the ordinary import list. A service worker keeps the app's own files on the device, so it opens at once and says so itself when the home server is out of reach; it never stores the library, and a new version announces itself with a Reload button.
+
+Recording in the page, the camera, the long press and the other touch gestures, and everything about the installed app (Android Chrome, iOS Safari, the share sheet, Tailscale's HTTPS) have been tried in desktop browsers only (touch emulated), not yet on the family's phones and iPad: [first run on each device](docs/DEPLOYMENT.md#first-run-on-each-device). Next: [docs/BACKLOG.md](docs/BACKLOG.md).
 
 ## Documents
 
@@ -39,7 +47,8 @@ apps/web                  React web app
   src/api                 typed fetch wrapper, queries, generated contract
   src/ui                  own primitives: Button, Sheet, Toaster, EmptyState, fields
   src/shell, src/profile  app frame, navigation, replica banner; who is acting, PINs
-  src/studio              the wall and its filters, capture, import, trash
+  src/studio              the wall, its filters and select mode, capture, import, trash
+  src/tags                the Tags page, the bulk tag sheet, managing a tag
   src/viewer              the artwork page: the stage and its frame
   src/artwork             what sits beside the drawing: details, date, tags, story, comments, pages, files
   src/correction          straighten and crop: the four-corner editor
@@ -102,7 +111,7 @@ All under `/api`. Errors are `{ "code": "...", "field": "..." }`. The full contr
 | `GET /library` | Library ID, name and `role` (`primary` or `replica`); for a replica also `replica`: its primary, last pull, outcome and counts |
 | `GET /profiles` · `POST /profiles` · `PATCH /profiles/{id}` | List, add and edit profiles (name, kind, birth date) |
 | `PUT /profiles/{id}/pin` · `POST /profiles/{id}/verify-pin` | Set, change or remove an adult's PIN (4 to 8 digits); check one. Only `has_pin` is ever returned |
-| `GET /artworks?cursor=&limit=&artist=&sort=&favorite=&tag=` | The wall, without the trash. `sort=imported` (default, newest import first) or `created` (latest creation date first, unknown dates last as their own group). Each work has its cover: hash, pixel size, thumbnail URL |
+| `GET /artworks?cursor=&limit=&artist=&sort=&favorite=&tag=&untagged=&group=` | The wall, without the trash. `sort=imported` (default, newest import first) or `created` (latest creation date first, unknown dates last as their own group). `tag` may repeat: a work must carry every tag named (labels, any case); `untagged=true` gives the works without tags. `group=tag` returns a row per tag and work, tag after tag by label and the works without tags last, each row with its `group_tag`; filters, sort and the cursor work as usual. Each work has its cover (hash, pixel size, thumbnail URL) and its `tag_ids` |
 | `GET /artworks/{id}` | One work with pages, assets, tags, story, comments and `duplicate_of` |
 | `POST /artworks` | Multipart `file` + `artist_id` (+ `origin`): a new one-page work. Up to 512 MB, streamed to disk |
 | `PATCH /artworks/{id}` | Title, creation date and precision, medium, state, origin, artist, cover page, where the paper is and its size |
@@ -113,7 +122,11 @@ All under `/api`. Errors are `{ "code": "...", "field": "..." }`. The full contr
 | `GET /pages/{id}/thumb` · `/preview` | The page as shown: corrected when it has a recipe |
 | `POST /artworks/{id}/assets` · `DELETE /assets/{id}` | Attach a file (multipart `role` = `native_source`, `timelapse` or `audio`, + `file`); take it off |
 | `PUT /artworks/{id}/favorite` · `DELETE …` | The acting profile's favourite |
-| `PUT /artworks/{id}/tags` · `GET /tags` | Set a work's tags by label; all tags with counts |
+| `PUT /artworks/{id}/tags` | Set a work's tags by label. Tags are created as needed |
+| `GET /tags` | Every tag, by label: ID, label, `color`, `artwork_count` (trash not counted), the chosen `cover_artwork_id`, the `cover` shown (the chosen one, else the newest tagged work: thumbnail URL and pixel size) and `last_tagged_at`. A tag no work carries stays listed until it is deleted |
+| `POST /tags/bulk` | `{ artwork_ids, add, remove }`: put labels on and take labels off up to 1000 works in one transaction. Answers which were `tagged`, `skipped_trashed` or `not_found`. `409 too_many_tags` changes nothing |
+| `PATCH /tags/{id}` | Rename (`409 tag_exists` when another tag has the label in any case), `color` (one of `red`, `orange`, `yellow`, `green`, `teal`, `blue`, `violet`, `pink`, or null) and `cover_artwork_id` (a work outside the trash that carries the tag, or null) |
+| `POST /tags/{id}/merge` · `DELETE /tags/{id}` | Merge into the tag `{ into }` (its works get that tag instead; this one goes away); delete a tag (it comes off every work; no work is deleted) |
 | `PUT /artworks/{id}/story` · `GET /artworks/{id}/story/revisions` | The artist's story (text and/or a recording); its earlier versions |
 | `GET /artworks/{id}/comments` · `POST …` · `DELETE /comments/{id}` | Comments by any profile; the author deletes their own |
 | `GET /trash` · `POST /trash/empty` | Works in the trash; empty it (adult profile, with its PIN if it has one) |
