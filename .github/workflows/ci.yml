@@ -27,6 +27,14 @@ jobs:
       - run: bun run test
       - run: bun run build
 
+  scripts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Preinstalled on the runner image.
+      - run: shellcheck --version
+      - run: shellcheck -x scripts/*.sh
+
   server:
     runs-on: ubuntu-latest
     steps:

@@ -34,6 +34,7 @@ Status: design for M0–M1. Sections marked *later* are direction, not commitmen
   originals/ab/cd/<sha256>  imported files, immutable, read-only on disk
   derived/<sha256>/<recipe> thumbnails, previews, straightened images (cache)
   staging/                  uploads in flight
+  replica-state.json        on a replica: when it last pulled
 ```
 
 - `originals/` is content-addressed: the file name is the SHA-256 of its bytes. Storing the same file twice is a no-op.
@@ -98,8 +99,8 @@ Known gaps after M0-8, to be closed by later tickets:
 
 ## Access and security
 
-- The skeleton listens on loopback only.
-- From M1 the server listens on the home network. Any device that can reach it can use it: the network is the trust boundary.
+- The server listens on loopback. Tailscale Serve on the same machine gives the family's devices one private HTTPS address for it (ADR 0007). Listening on the home network directly is a setting, with costs: see [DEPLOYMENT](DEPLOYMENT.md).
+- Any device that can reach the server can use it: the network is the trust boundary.
 - A profile picker chooses who is acting. Adult profiles may set a PIN, which guards destructive actions: emptying the trash, restore, changing settings.
 - Audio recording and installing the app on a phone need HTTPS: Tailscale Serve (ADR 0007).
 - No telemetry. Logs contain IDs and sizes, never names, titles, stories or file contents.
@@ -108,7 +109,8 @@ Known gaps after M0-8, to be closed by later tickets:
 ## Backup, export, restore
 
 - **Export:** a directory or ZIP with `manifest.json` (schema version, library ID, every entity) and `originals/<sha256>`. Derivatives are not included.
-- **Restore:** into an empty library only. Verifies every checksum and reference, rejects unsafe paths, reports exactly what is missing.
+- **Restore:** into an empty library only. Verifies every checksum and reference, rejects unsafe paths, reports exactly what is missing. A restore that finds a problem creates nothing.
+- **Integrity check:** `drawtrail-server verify` re-hashes every original and reports missing files, changed files and orphans.
 - **Replica** (ADR 0012): the MacBook runs the same binary as a read-only replica and pulls a consistent database snapshot plus any originals it lacks. Because originals are immutable and content-addressed, this is incremental by nature. It is the scheduled backup, and it keeps the library usable when the Mac mini is off.
 - **Restore drill:** an automated test restores an export into a fresh library and compares. A manual drill on a second machine is part of finishing M1.
 - Do not point Time Machine or a file-sync tool at a live `drawtrail.sqlite` and call it a backup; use the export or the snapshot.
@@ -126,6 +128,7 @@ Known gaps after M0-8, to be closed by later tickets:
 
 ## Deployment
 
-- M0: run by hand in a terminal.
-- M1: a `launchd` service on the Mac mini, starting at boot, with the library on a path outside the user's Documents.
-- No Docker, no reverse proxy.
+- Development: run by hand in a terminal.
+- The family's machines: a per-user `launchd` service installed by `scripts/install.sh`, versions side by side with a `current` link, the library outside the user's Documents. `scripts/update.sh` snapshots the database, installs, restarts, checks health and goes back if the check fails. Step by step: [DEPLOYMENT](DEPLOYMENT.md).
+- The service starts at login, not at boot; the Mac mini logs in automatically.
+- No Docker, no reverse proxy other than Tailscale Serve.

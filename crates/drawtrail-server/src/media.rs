@@ -69,6 +69,21 @@ impl MediaStore {
         Ok(store)
     }
 
+    /// The store of a library that some other process may be serving: creates nothing and
+    /// leaves `staging/` alone. For the command-line tools (export, verify).
+    pub fn at(library_dir: &Path) -> Self {
+        Self {
+            originals: library_dir.join("originals"),
+            derived: library_dir.join("derived"),
+            staging: library_dir.join("staging"),
+        }
+    }
+
+    /// The directory holding every original.
+    pub fn originals_dir(&self) -> &Path {
+        &self.originals
+    }
+
     /// Anything left in `staging/` belongs to an upload that never completed.
     fn clean_staging(&self) -> io::Result<()> {
         for entry in std::fs::read_dir(&self.staging)? {
@@ -202,6 +217,34 @@ async fn sync_dir(dir: &Path) -> io::Result<()> {
         let _ = dir;
     }
     Ok(())
+}
+
+/// Copies everything from `reader` to `writer`, returning the SHA-256 and length of what
+/// passed through. Blocking; for the export, restore and integrity-check paths.
+pub fn copy_hashed(
+    reader: &mut impl io::Read,
+    writer: &mut impl io::Write,
+) -> io::Result<(String, u64)> {
+    let mut hasher = Sha256::new();
+    let mut size = 0u64;
+    let mut buffer = vec![0u8; 64 * 1024];
+    loop {
+        let read = match reader.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(read) => read,
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(err),
+        };
+        hasher.update(&buffer[..read]);
+        writer.write_all(&buffer[..read])?;
+        size += read as u64;
+    }
+    Ok((hex(&hasher.finalize()), size))
+}
+
+/// SHA-256 and length of a file. Blocking.
+pub fn hash_file(path: &Path) -> io::Result<(String, u64)> {
+    copy_hashed(&mut std::fs::File::open(path)?, &mut io::sink())
 }
 
 fn hex(bytes: &[u8]) -> String {

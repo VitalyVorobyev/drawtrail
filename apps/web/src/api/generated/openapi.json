@@ -1393,6 +1393,77 @@
         }
       }
     },
+    "/api/export": {
+      "get": {
+        "tags": [
+          "export"
+        ],
+        "operationId": "export",
+        "parameters": [
+          {
+            "name": "profile",
+            "in": "query",
+            "description": "Acting profile ID, for a plain download link, which cannot send the header.\nTakes precedence over `X-Drawtrail-Profile`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Drawtrail-Profile",
+            "in": "header",
+            "description": "Acting profile ID; must be an adult",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A ZIP with `manifest.json` and `originals/<sha256>`: everything needed to restore the library. PIN hashes are not included. A download that breaks off is not a valid archive",
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileBytes"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`adult_required`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/health": {
       "get": {
         "tags": [
@@ -2467,6 +2538,185 @@
         }
       }
     },
+    "/api/sync/originals": {
+      "get": {
+        "tags": [
+          "sync"
+        ],
+        "operationId": "list_originals",
+        "parameters": [
+          {
+            "name": "after",
+            "in": "query",
+            "description": "`next_after` of the previous page: only hashes greater than this are returned.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, 1 to 5000. Default 1000.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Every distinct file the library refers to, a page at a time",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncOriginals"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/sync/pull": {
+      "post": {
+        "tags": [
+          "sync"
+        ],
+        "operationId": "pull",
+        "parameters": [
+          {
+            "name": "wait",
+            "in": "query",
+            "description": "`true` answers only when the pull has finished, with its outcome.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "With `wait=true`: the pull has finished; `last_sync_status` and `last_error` say how",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncStatus"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "A pull is running (started now, or already under way)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`not_a_replica`: this server is the primary",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/sync/snapshot": {
+      "get": {
+        "tags": [
+          "sync"
+        ],
+        "operationId": "get_snapshot",
+        "responses": {
+          "200": {
+            "description": "A consistent copy of the database as one SQLite file, taken at the moment of the request. Includes PIN hashes: it is for a replica, not for export",
+            "content": {
+              "application/vnd.sqlite3": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileBytes"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/sync/status": {
+      "get": {
+        "tags": [
+          "sync"
+        ],
+        "operationId": "get_status",
+        "responses": {
+          "200": {
+            "description": "This replica's view of its primary",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncStatus"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`not_a_replica`: this server is the primary",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/tags": {
       "get": {
         "tags": [
@@ -3392,7 +3642,8 @@
         "required": [
           "id",
           "name",
-          "role"
+          "role",
+          "replica"
         ],
         "properties": {
           "id": {
@@ -3402,6 +3653,17 @@
           "name": {
             "type": "string"
           },
+          "replica": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SyncStatus",
+                "description": "For a replica: its primary and the state of the copy. Null for a primary."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "role": {
             "$ref": "#/components/schemas/LibraryRole"
           }
@@ -3409,9 +3671,10 @@
       },
       "LibraryRole": {
         "type": "string",
-        "description": "What this server does with the library. Only `primary` exists until ADR 0012 is implemented.",
+        "description": "What this server does with the library (ADR 0012).",
         "enum": [
-          "primary"
+          "primary",
+          "replica"
         ]
       },
       "MediaRole": {
@@ -3836,6 +4099,151 @@
             ]
           },
           "written_at": {
+            "type": "string"
+          }
+        }
+      },
+      "SyncOriginal": {
+        "type": "object",
+        "required": [
+          "sha256",
+          "size_bytes"
+        ],
+        "properties": {
+          "sha256": {
+            "type": "string",
+            "description": "SHA-256 of the file, lowercase hex. Fetch it at `/api/media/{sha256}/original`."
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "SyncOriginals": {
+        "type": "object",
+        "required": [
+          "items",
+          "next_after",
+          "total"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SyncOriginal"
+            },
+            "description": "Ordered by hash."
+          },
+          "next_after": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pass as `after` for the next page; null on the last page."
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Distinct originals in the library.",
+            "minimum": 0
+          }
+        }
+      },
+      "SyncOutcome": {
+        "type": "string",
+        "description": "How the last finished pull ended.",
+        "enum": [
+          "never",
+          "ok",
+          "failed"
+        ]
+      },
+      "SyncPhase": {
+        "type": "string",
+        "description": "What a running pull is doing.",
+        "enum": [
+          "listing",
+          "originals",
+          "snapshot",
+          "applying"
+        ]
+      },
+      "SyncStatus": {
+        "type": "object",
+        "description": "A replica's view of its primary.",
+        "required": [
+          "primary_url",
+          "interval_secs",
+          "in_progress",
+          "phase",
+          "last_attempt_at",
+          "last_sync_at",
+          "last_sync_status",
+          "last_error",
+          "originals_present",
+          "originals_expected"
+        ],
+        "properties": {
+          "in_progress": {
+            "type": "boolean",
+            "description": "A pull is running now."
+          },
+          "interval_secs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Seconds between automatic pulls.",
+            "minimum": 0
+          },
+          "last_attempt_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When the last pull started, successful or not. UTC, RFC 3339."
+          },
+          "last_error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the last pull failed: `primary_unreachable`, `primary_error`, `original_corrupt`,\n`original_missing`, `snapshot_invalid`, `schema_mismatch` (the primary runs a newer\nversion), `library_mismatch` (this copy belongs to another library), `io`, `database`.\nNull after a successful pull."
+          },
+          "last_sync_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When this copy last became equal to the primary. UTC, RFC 3339."
+          },
+          "last_sync_status": {
+            "$ref": "#/components/schemas/SyncOutcome",
+            "description": "How the last finished pull ended."
+          },
+          "originals_expected": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Originals the primary has.",
+            "minimum": 0
+          },
+          "originals_present": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Originals this copy holds, of the ones the primary has.",
+            "minimum": 0
+          },
+          "phase": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SyncPhase"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "primary_url": {
             "type": "string"
           }
         }

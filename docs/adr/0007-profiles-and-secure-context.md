@@ -37,3 +37,8 @@ Alternative: a home-made certificate authority (for example mkcert) with its roo
 - Emptying the trash needs an adult acting profile and, if that profile has a PIN, the PIN. A profile without a PIN is not asked for one.
 - One adult profile must always remain. A profile changed from adult to child loses its PIN.
 - No rate limit on PIN attempts: the PIN guards against accidents (see Consequences).
+
+## Outcome (deployment)
+
+- The server keeps listening on loopback by default (`DRAWTRAIL_ADDR=127.0.0.1:4780`); Tailscale Serve on the same machine is the only way in. Listening on the home network (`0.0.0.0:4780`) is a setting, documented with its costs in [DEPLOYMENT](../DEPLOYMENT.md): plain HTTP, and open to every device on the Wi-Fi.
+- `GET /api/export` needs an adult acting profile, not a PIN: it reads, and the same data is available to the replica without either.
