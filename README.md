@@ -12,7 +12,7 @@ The first and only customer is the developer's own family. Working name; not leg
 
 Milestones M0 and M1 in progress. The server works: library directory and database, content-addressed media store, thumbnails and previews, and the JSON API of the Studio (details, pages, corrections, favourites, tags, stories, comments, trash, profiles). It exports and restores the library, checks its integrity, runs as a read-only replica of another server, and installs as a service on a Mac ([docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)). It serves the built web app.
 
-The web app is the Studio: the wall (a virtualised grid of every work) with sorting by date added or date made and filters for favourites, artist and tag kept in the address; capture from a phone's camera with a quick review; import of files and folders with duplicates flagged; and a page for each work with the drawing on a zoomable stage and, beside it, title, approximate date, medium, state, tags, the artist's story in words or as a recording, comments, pages, and the project file and time-lapse. Photos are straightened and cropped with four corners; the original is kept. There is a trash with undo, profiles with an optional PIN for grown-ups, a light and a dark look, and on a replica a banner with the state of the copy and no way to change anything. The app is the Studio only for now: Worlds and Exhibitions are on hold until their mechanics are designed, and any other address leads back to the wall. Recording in the page, the camera and touch gestures have been tried in desktop browsers only, not yet on the family's phone and iPad. Next: [docs/BACKLOG.md](docs/BACKLOG.md).
+The web app is the Studio: the wall (a virtualised grid of every work) with sorting by date added or date made and filters for favourites, artist and tag kept in the address; capture from a phone's camera with a quick review; import of files and folders with duplicates flagged; and a page for each work with the drawing on a zoomable stage and, beside it, title, approximate date, medium, state, tags, the artist's story in words or as a recording, comments, pages, and the project file and time-lapse. Photos are straightened and cropped with four corners; the original is kept. There is a trash with undo, profiles with an optional PIN for grown-ups, a light and a dark look, and on a replica a banner with the state of the copy and no way to change anything. The app is the Studio only for now: Worlds and Exhibitions are on hold until their mechanics are designed, and any other address leads back to the wall. The app installs on a phone or tablet from the browser ([ADR 0013](docs/adr/0013-installable-web-app.md)): a home-screen icon, its own window, a "Photograph" shortcut, and on Android "Share → DrawTrail" from the gallery into the ordinary import list. A service worker keeps the app's own files on the device, so it opens at once and says so itself when the home server is out of reach; it never stores the library, and a new version announces itself with a Reload button. Recording in the page, the camera, touch gestures and everything about the installed app (Android Chrome, iOS Safari, the share sheet, Tailscale's HTTPS) have been tried in desktop browsers only, not yet on the family's phones and iPad: [first run on each device](docs/DEPLOYMENT.md#first-run-on-each-device). Next: [docs/BACKLOG.md](docs/BACKLOG.md).
 
 ## Documents
 
@@ -22,7 +22,7 @@ The web app is the Studio: the wall (a virtualised grid of every work) with sort
 | [docs/CONCEPT_REVIEW.md](docs/CONCEPT_REVIEW.md) | Critique of the first concept, existing analogs, what changed |
 | [docs/DOMAIN_MODEL.md](docs/DOMAIN_MODEL.md) | Entities and invariants |
 | [docs/SYSTEM_DESIGN.md](docs/SYSTEM_DESIGN.md) | How the parts fit: server, storage, capture, backup, testing |
-| [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Installing on the Mac mini and the MacBook, Tailscale, updating, export and restore |
+| [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Installing on the Mac mini and the MacBook, Tailscale, the app on the phones and the iPad, updating, export and restore |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | Milestones and their "done when" |
 | [docs/BACKLOG.md](docs/BACKLOG.md) | Tickets, spikes, open questions |
 | [docs/adr/](docs/adr/README.md) | Decision records |
@@ -32,6 +32,8 @@ The web app is the Studio: the wall (a virtualised grid of every work) with sort
 
 ```
 apps/web                  React web app
+  public/                 manifest and icons of the installable app (icons drawn by scripts/make-icons.mjs)
+  src/sw, src/pwa         service worker; install hint, shared pictures, "can't reach the studio", updates (ADR 0013)
   src/styles/tokens.css   design tokens: the only file with raw colours
   src/messages.ts         every user-facing string (ADR 0011)
   src/api                 typed fetch wrapper, queries, generated contract
@@ -62,7 +64,7 @@ bun install
 |---|---|
 | Run the server (port 4780, library in `./library`) | `cargo run -p drawtrail-server` |
 | Build the web app and run the server that serves it (open `http://127.0.0.1:4780`) | `bun run build && cargo run --release -p drawtrail-server` |
-| Run the web app with hot reload on port 5173 (proxies `/api` to the server; start the server first) | `bun run dev` |
+| Run the web app with hot reload on port 5173 (proxies `/api` to the server; start the server first). No service worker here: to try the installed app's behaviour, build and use the server's port | `bun run dev` |
 | All web checks: lint, format, types, tests, build | `bun run check` |
 | Individual web checks | `bun run lint` · `bun run format:check` · `bun run typecheck` · `bun run test` · `bun run build` |
 | Apply formatting | `bun run format` · `cargo fmt` |
@@ -77,6 +79,7 @@ bun install
 | Update another Mac over SSH | `scripts/remote-update.sh <ssh-host> [repo-path]` |
 | Remove the service and its files (never the library) | `scripts/uninstall.sh` |
 | Check the scripts | `shellcheck -x scripts/*.sh` |
+| Redraw the app icons in `apps/web/public/` after changing the icon or the colour tokens | `bun apps/web/scripts/make-icons.mjs` |
 | Regenerate the committed API contract (`apps/web/src/api/generated/`) after changing API types | `bun run api:generate` |
 
 Health check: `curl http://127.0.0.1:4780/api/health`.
@@ -141,7 +144,7 @@ Settings (environment variables):
 | `DRAWTRAIL_ROLE` | `primary` | `primary`, or `replica`: a read-only copy of another server's library |
 | `DRAWTRAIL_PRIMARY_URL` | none | For a replica, required: the primary's address, `https://…` or `http://…` |
 | `DRAWTRAIL_SYNC_INTERVAL_SECS` | `300` | For a replica: seconds between pulls |
-| `DRAWTRAIL_WEB_DIR` | `apps/web/dist` if it exists | Directory with the built web app (`bun run build`). Served at `/` with `index.html` for the app's own routes. Without it the server is the API only |
+| `DRAWTRAIL_WEB_DIR` | `apps/web/dist` if it exists | Directory with the built web app (`bun run build`). Served at `/` with `index.html` for the app's own routes; only `/assets/` is cached for good, the service worker, the manifest and the page are always asked for again. Without it the server is the API only |
 | `DRAWTRAIL_SERVER` | `http://127.0.0.1:4780` | Where the dev web server proxies `/api` |
 
 The scripts read `DRAWTRAIL_PREFIX` (where the service is installed; default `~/Library/Application Support/DrawTrail`), `DRAWTRAIL_KEEP_BACKUPS` (database snapshots kept by `update.sh`; default 10) and `DRAWTRAIL_KEEP_VERSIONS` (default 3).

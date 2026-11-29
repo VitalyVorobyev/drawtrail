@@ -54,7 +54,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
             title={t("profile.loadFailed")}
             body={t("profile.loadFailed.hint")}
             action={
-              <Button variant="primary" disabled={profiles.isFetching && !profiles.isError} onClick={() => void refetch()}>
+              <Button variant="primary" onClick={() => void refetch()}>
                 {t("common.retry")}
               </Button>
             }
