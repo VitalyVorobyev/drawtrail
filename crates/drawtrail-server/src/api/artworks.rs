@@ -13,7 +13,7 @@ use utoipa::{IntoParams, ToSchema};
 use super::{
     ActingProfile, existing_artwork, parse_id,
     stories::{self, Comment, Story},
-    tags::{self, ArtworkTag},
+    tags::{self, ArtworkTag, TagColor},
 };
 use crate::{
     correction::Correction,
@@ -71,6 +71,15 @@ pub struct Cover {
     pub preview_url: String,
 }
 
+/// The tag a row of a grouped list stands under.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct GroupTag {
+    pub id: String,
+    pub label: String,
+    #[schema(required = true)]
+    pub color: Option<TagColor>,
+}
+
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ArtworkSummary {
     pub id: String,
@@ -90,6 +99,10 @@ pub struct ArtworkSummary {
     /// Set while the artwork is in the trash.
     #[schema(required = true)]
     pub trashed_at: Option<String>,
+    /// With `group=tag`: the tag this row stands under; null in the group of works without
+    /// tags. Always null in a list that is not grouped.
+    #[schema(required = true)]
+    pub group_tag: Option<GroupTag>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -204,7 +217,17 @@ pub enum ArtworkSort {
     Created,
 }
 
-#[derive(Debug, Deserialize, IntoParams)]
+/// How a list is cut into groups.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ArtworkGroup {
+    /// One group per tag, by label; a work appears once under each of its tags. Works
+    /// without tags come last, as a group. Within a group the order is `sort`.
+    Tag,
+}
+
+/// The query of the list. Read by hand in [`ListQuery::parse`], because `tag` repeats.
+#[derive(Debug, Default, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct ListQuery {
     /// `next_cursor` of the previous page.
@@ -218,8 +241,42 @@ pub struct ListQuery {
     pub sort: Option<ArtworkSort>,
     /// `true`: only favourites of the acting profile.
     pub favorite: Option<bool>,
-    /// Only works with this tag label (case-insensitive).
-    pub tag: Option<String>,
+    /// Only works with this tag label (case-insensitive). Repeat it (`tag=a&tag=b`) for works
+    /// that carry every one of the tags.
+    pub tag: Option<Vec<String>>,
+    /// `true`: only works without any tag.
+    pub untagged: Option<bool>,
+    /// `tag`: rows come grouped by tag, each with its `group_tag`.
+    #[param(inline)]
+    pub group: Option<ArtworkGroup>,
+}
+
+/// Most tags one request may filter by.
+const MAX_FILTER_TAGS: usize = 20;
+
+impl ListQuery {
+    /// Reads the decoded pairs of a query string. Unknown names are ignored; a value that
+    /// does not fit its name is an error.
+    fn parse(pairs: Vec<(String, String)>) -> Option<Self> {
+        fn word<T: serde::de::DeserializeOwned>(text: String) -> Option<T> {
+            serde_json::from_value(serde_json::Value::String(text)).ok()
+        }
+        let mut query = Self::default();
+        for (name, value) in pairs {
+            match name.as_str() {
+                "cursor" => query.cursor = Some(value),
+                "limit" => query.limit = Some(value.parse().ok()?),
+                "artist" => query.artist = Some(value),
+                "sort" => query.sort = Some(word(value)?),
+                "favorite" => query.favorite = Some(value.parse().ok()?),
+                "tag" => query.tag.get_or_insert_default().push(value),
+                "untagged" => query.untagged = Some(value.parse().ok()?),
+                "group" => query.group = Some(word(value)?),
+                _ => {}
+            }
+        }
+        Some(query)
+    }
 }
 
 pub(crate) fn thumbnail_url(sha256: &str) -> String {
@@ -331,27 +388,53 @@ struct SummaryRow {
     cover_sha256: Option<String>,
     cover_width: Option<i64>,
     cover_height: Option<i64>,
+    group_tag_id: Option<String>,
+    group_tag_label: Option<String>,
+    group_tag_color: Option<String>,
+    group_tag_key: Option<String>,
+}
+
+/// The cover of an artwork from the columns the list statements select for it.
+pub(crate) fn cover_from_columns(
+    page_id: Option<String>,
+    sha256: Option<String>,
+    correction: Option<&str>,
+    size: (Option<i64>, Option<i64>),
+) -> Result<Option<Cover>, ApiError> {
+    let (Some(page_id), Some(sha256)) = (page_id, sha256) else {
+        return Ok(None);
+    };
+    let correction = parse_correction(correction)?;
+    let size = (to_u32(size.0), to_u32(size.1));
+    let shown = Shown::new(&page_id, &sha256, size, correction.as_ref());
+    Ok(Some(Cover {
+        page_id,
+        sha256,
+        width: shown.width,
+        height: shown.height,
+        thumbnail_url: shown.thumbnail_url,
+        preview_url: shown.preview_url,
+    }))
 }
 
 impl SummaryRow {
     fn into_api(self) -> Result<ArtworkSummary, ApiError> {
-        let cover = match (self.cover_page_id, self.cover_sha256) {
-            (Some(page_id), Some(sha256)) => {
-                let correction = parse_correction(self.cover_correction.as_deref())?;
-                let size = (to_u32(self.cover_width), to_u32(self.cover_height));
-                let shown = Shown::new(&page_id, &sha256, size, correction.as_ref());
-                Some(Cover {
-                    page_id,
-                    sha256,
-                    width: shown.width,
-                    height: shown.height,
-                    thumbnail_url: shown.thumbnail_url,
-                    preview_url: shown.preview_url,
-                })
-            }
+        let cover = cover_from_columns(
+            self.cover_page_id,
+            self.cover_sha256,
+            self.cover_correction.as_deref(),
+            (self.cover_width, self.cover_height),
+        )?;
+        let group_tag = match (self.group_tag_id, self.group_tag_label) {
+            (Some(id), Some(label)) => Some(GroupTag {
+                id,
+                label,
+                color: self.group_tag_color.as_deref().and_then(TagColor::parse),
+            }),
             _ => None,
         };
         Ok(ArtworkSummary {
+            group_tag,
             origin: parse_origin(&self.origin)?,
             state: parse_state(&self.state)?,
             created_date: parse_date(self.created_date.as_deref(), &self.created_date_precision)?,
@@ -429,21 +512,26 @@ pub(crate) struct Selection {
     pub trashed: bool,
     pub artist: Option<String>,
     pub favorites_only: bool,
-    /// Lower-cased tag label.
-    pub tag_key: Option<String>,
+    /// Tag keys (see `tags::label_key`), without repeats: a work must carry every one.
+    pub tag_keys: Vec<String>,
+    /// Only works without any tag.
+    pub untagged: bool,
+    /// One row per (tag, work), by tag; works without tags last.
+    pub group_by_tag: bool,
     pub sort: ArtworkSort,
     pub cursor: Option<String>,
     pub limit: Option<u32>,
 }
 
-/// The list statement for one sort order. Statements are literals, so the two variants are
-/// put together at compile time.
+/// The list statement for one sort order, plain or grouped by tag. Statements are literals,
+/// so the four variants are put together at compile time.
 ///
 /// The cover is the first image of the cover page (or of the first page when none is chosen).
-/// Parameters: ?1 acting profile, ?2 trashed, ?3 artist, ?4 favourites only, ?5 tag key,
-/// ?6 limit, then the cursor.
+/// Parameters: ?1 acting profile, ?2 trashed, ?3 artist, ?4 favourites only, ?5 the tag keys
+/// as a JSON array (NULL for no tag filter), ?6 how many keys, ?7 untagged only, ?8 limit,
+/// then the cursor: ?9 its ID, ?10 its date, ?11 its group's tag key.
 macro_rules! list_sql {
-    ($after_cursor:expr, $order:expr) => {
+    ($group_columns:expr, $group_join:expr, $after_cursor:expr, $order:expr) => {
         concat!(
             "SELECT a.id, a.title, a.artist_id, a.origin, a.state, a.created_date, \
                     a.created_date_precision, a.created_at, a.trashed_at, \
@@ -451,9 +539,11 @@ macro_rules! list_sql {
                     EXISTS (SELECT 1 FROM favorite f \
                             WHERE f.artwork_id = a.id AND f.profile_id = ?1) AS is_favorite, \
                     cp.id AS cover_page_id, cp.correction AS cover_correction, \
-                    m.sha256 AS cover_sha256, m.width AS cover_width, m.height AS cover_height \
-             FROM artwork a \
-             LEFT JOIN page cp ON cp.id = COALESCE( \
+                    m.sha256 AS cover_sha256, m.width AS cover_width, m.height AS cover_height, ",
+            $group_columns,
+            " FROM artwork a ",
+            $group_join,
+            " LEFT JOIN page cp ON cp.id = COALESCE( \
                  a.cover_page_id, \
                  (SELECT p.id FROM page p WHERE p.artwork_id = a.id ORDER BY p.position LIMIT 1)) \
              LEFT JOIN media_asset m ON m.id = ( \
@@ -464,37 +554,101 @@ macro_rules! list_sql {
                AND (?3 IS NULL OR a.artist_id = ?3) \
                AND (?4 = 0 OR EXISTS (SELECT 1 FROM favorite f \
                                       WHERE f.artwork_id = a.id AND f.profile_id = ?1)) \
-               AND (?5 IS NULL OR EXISTS ( \
-                   SELECT 1 FROM artwork_tag l JOIN tag t ON t.id = l.tag_id \
-                   WHERE l.artwork_id = a.id AND t.label_key = ?5)) \
+               AND (?5 IS NULL OR ( \
+                   SELECT COUNT(*) FROM artwork_tag l JOIN tag t ON t.id = l.tag_id \
+                   WHERE l.artwork_id = a.id \
+                     AND t.label_key IN (SELECT value FROM json_each(?5))) = ?6) \
+               AND (?7 = 0 OR NOT EXISTS ( \
+                   SELECT 1 FROM artwork_tag l WHERE l.artwork_id = a.id)) \
                AND ",
             $after_cursor,
             " ORDER BY ",
             $order,
-            " LIMIT ?6"
+            " LIMIT ?8"
         )
     };
 }
 
-/// Newest import first. ?7 is the cursor's ID.
-const LIST_BY_IMPORT: &str = list_sql!("(?7 IS NULL OR a.id < ?7)", "a.id DESC");
+/// Where a row stands after the cursor within one sort order.
+macro_rules! after_import {
+    () => {
+        "(?9 IS NULL OR a.id < ?9)"
+    };
+}
+
+/// ?10 is NULL when the cursor is inside the undated group.
+macro_rules! after_creation {
+    () => {
+        concat!(
+            "(?9 IS NULL OR CASE WHEN ?10 IS NULL THEN ",
+            sort_date!(),
+            " IS NULL AND a.id < ?9 ELSE ",
+            sort_date!(),
+            " IS NULL OR ",
+            sort_date!(),
+            " < ?10 OR (",
+            sort_date!(),
+            " = ?10 AND a.id < ?9) END)"
+        )
+    };
+}
+
+macro_rules! order_import {
+    () => {
+        "a.id DESC"
+    };
+}
 
 /// Dated works first, latest date first; works without a date follow as their own group.
-/// ?7 is the cursor's ID, ?8 its date (NULL when the cursor is inside the undated group).
-const LIST_BY_CREATION: &str = list_sql!(
-    concat!(
-        "(?7 IS NULL OR CASE WHEN ?8 IS NULL THEN ",
-        sort_date!(),
-        " IS NULL AND a.id < ?7 ELSE ",
-        sort_date!(),
-        " IS NULL OR ",
-        sort_date!(),
-        " < ?8 OR (",
-        sort_date!(),
-        " = ?8 AND a.id < ?7) END)"
-    ),
-    concat!(sort_date!(), " IS NULL, ", sort_date!(), " DESC, a.id DESC")
-);
+macro_rules! order_creation {
+    () => {
+        concat!(sort_date!(), " IS NULL, ", sort_date!(), " DESC, a.id DESC")
+    };
+}
+
+/// A plain list: one row per work, no group.
+macro_rules! plain_sql {
+    ($after_cursor:expr, $order:expr) => {
+        list_sql!(
+            "NULL AS group_tag_id, NULL AS group_tag_label, NULL AS group_tag_color, \
+             NULL AS group_tag_key",
+            "",
+            $after_cursor,
+            $order
+        )
+    };
+}
+
+/// Grouped by tag: one row per (tag, work), tags by key, the works without tags last. The
+/// cursor continues inside its group (?11, NULL in the group without tags) and then into
+/// the groups after it.
+macro_rules! grouped_sql {
+    ($after_cursor:expr, $order:expr) => {
+        list_sql!(
+            "gt.id AS group_tag_id, gt.label AS group_tag_label, gt.color AS group_tag_color, \
+             gt.label_key AS group_tag_key",
+            "LEFT JOIN artwork_tag gl ON gl.artwork_id = a.id \
+             LEFT JOIN tag gt ON gt.id = gl.tag_id",
+            concat!(
+                "(?9 IS NULL OR CASE WHEN ?11 IS NULL THEN gt.label_key IS NULL AND ",
+                $after_cursor,
+                " ELSE gt.label_key IS NULL OR gt.label_key > ?11 OR (gt.label_key = ?11 AND ",
+                $after_cursor,
+                ") END)"
+            ),
+            concat!("gt.label_key IS NULL, gt.label_key, ", $order)
+        )
+    };
+}
+
+const LIST_BY_IMPORT: &str = plain_sql!(after_import!(), order_import!());
+const LIST_BY_CREATION: &str = plain_sql!(after_creation!(), order_creation!());
+const GROUPED_BY_IMPORT: &str = grouped_sql!(after_import!(), order_import!());
+const GROUPED_BY_CREATION: &str = grouped_sql!(after_creation!(), order_creation!());
+
+/// Separates the cursor within a group from the group's tag key, in a grouped list. Neither
+/// an ID nor a date contains it; the key, which comes last, may.
+const CURSOR_GROUP_MARK: char = '~';
 
 pub(crate) async fn select_artworks(
     state: &AppState,
@@ -505,38 +659,66 @@ pub(crate) async fn select_artworks(
         return Err(ApiError::invalid("limit"));
     }
     let sort = selection.sort;
-    let cursor =
-        Cursor::parse(selection.cursor.as_deref(), sort).ok_or(ApiError::invalid("cursor"))?;
-
-    let sql = match sort {
-        ArtworkSort::Imported => LIST_BY_IMPORT,
-        ArtworkSort::Created => LIST_BY_CREATION,
+    let grouped = selection.group_by_tag;
+    // In a grouped list the cursor also names the group it stopped in: `<cursor>~<tag key>`,
+    // or the bare cursor inside the group of works without tags.
+    let (cursor_text, cursor_group) = match selection.cursor.as_deref() {
+        Some(text) if grouped => match text.split_once(CURSOR_GROUP_MARK) {
+            Some((within, key)) => (Some(within), Some(key.to_owned())),
+            None => (Some(text), None),
+        },
+        other => (other, None),
     };
+    let cursor = Cursor::parse(cursor_text, sort).ok_or(ApiError::invalid("cursor"))?;
+
+    let sql = match (sort, grouped) {
+        (ArtworkSort::Imported, false) => LIST_BY_IMPORT,
+        (ArtworkSort::Created, false) => LIST_BY_CREATION,
+        (ArtworkSort::Imported, true) => GROUPED_BY_IMPORT,
+        (ArtworkSort::Created, true) => GROUPED_BY_CREATION,
+    };
+    let tag_keys = (!selection.tag_keys.is_empty())
+        .then(|| serde_json::to_string(&selection.tag_keys))
+        .transpose()
+        .map_err(|err| ApiError::internal("tag filter", err))?;
     // One extra row tells whether another page exists.
     let query = sqlx::query_as(sql)
         .bind(&selection.acting_profile)
         .bind(selection.trashed)
         .bind(&selection.artist)
         .bind(selection.favorites_only)
-        .bind(&selection.tag_key)
+        .bind(tag_keys)
+        .bind(i64::try_from(selection.tag_keys.len()).unwrap_or(i64::MAX))
+        .bind(selection.untagged)
         .bind(i64::from(limit) + 1);
-    let query = match (sort, cursor) {
-        (ArtworkSort::Imported, Cursor::AfterId(id)) => query.bind(Some(id)),
-        (ArtworkSort::Imported, _) => query.bind(None::<String>),
-        (ArtworkSort::Created, Cursor::AfterDate(date, id)) => query.bind(Some(id)).bind(date),
-        (ArtworkSort::Created, _) => query.bind(None::<String>).bind(None::<String>),
+    let (cursor_id, cursor_date) = match cursor {
+        Cursor::Start => (None, None),
+        Cursor::AfterId(id) => (Some(id), None),
+        Cursor::AfterDate(date, id) => (Some(id), date),
+    };
+    // Each statement is given exactly the parameters it names.
+    let query = query.bind(cursor_id);
+    let query = match (sort, grouped) {
+        (ArtworkSort::Imported, false) => query,
+        (ArtworkSort::Created, false) => query.bind(cursor_date),
+        (_, true) => query.bind(cursor_date).bind(cursor_group),
     };
     let mut rows: Vec<SummaryRow> = query.fetch_all(&state.db).await?;
 
     let has_more = rows.len() > limit as usize;
     rows.truncate(limit as usize);
+    let last_group = rows.last().and_then(|row| row.group_tag_key.clone());
     let items = rows
         .into_iter()
         .map(SummaryRow::into_api)
         .collect::<Result<Vec<_>, _>>()?;
     let next_cursor = has_more
         .then(|| items.last().map(|row| Cursor::after(row, sort)))
-        .flatten();
+        .flatten()
+        .map(|within| match last_group {
+            Some(key) if grouped => format!("{within}{CURSOR_GROUP_MARK}{key}"),
+            _ => within,
+        });
     Ok(ArtworkList { items, next_cursor })
 }
 
@@ -552,24 +734,35 @@ pub(crate) async fn select_artworks(
 pub async fn list_artworks(
     State(state): State<AppState>,
     ActingProfile(acting_profile): ActingProfile,
-    query: Result<Query<ListQuery>, QueryRejection>,
+    query: Result<Query<Vec<(String, String)>>, QueryRejection>,
 ) -> Result<Json<ArtworkList>, ApiError> {
-    let Query(query) = query.map_err(|_| ApiError::invalid("query"))?;
+    let query = query
+        .ok()
+        .and_then(|Query(pairs)| ListQuery::parse(pairs))
+        .ok_or(ApiError::invalid("query"))?;
     let artist = match query.artist.as_deref().filter(|a| !a.is_empty()) {
         Some(text) => Some(parse_id(text).ok_or(ApiError::invalid("artist"))?),
         None => None,
     };
-    let tag_key = query
-        .tag
-        .as_deref()
-        .map(tags::label_key)
-        .filter(|key| !key.is_empty());
+    // An empty `tag=` filters nothing; a repeated tag counts once.
+    let mut tag_keys: Vec<String> = Vec::new();
+    for label in query.tag.iter().flatten() {
+        let key = tags::label_key(label);
+        if !key.is_empty() && !tag_keys.contains(&key) {
+            tag_keys.push(key);
+        }
+    }
+    if tag_keys.len() > MAX_FILTER_TAGS {
+        return Err(ApiError::invalid("tag"));
+    }
     let selection = Selection {
         acting_profile,
         trashed: false,
         artist,
         favorites_only: query.favorite.unwrap_or(false),
-        tag_key,
+        tag_keys,
+        untagged: query.untagged.unwrap_or(false),
+        group_by_tag: query.group == Some(ArtworkGroup::Tag),
         sort: query.sort.unwrap_or_default(),
         cursor: query.cursor,
         limit: query.limit,

@@ -94,6 +94,7 @@ async fn upload_creates_a_one_page_artwork_that_survives_a_restart() {
         "is_favorite": false,
         "created_at": created["created_at"],
         "trashed_at": null,
+        "group_tag": null,
     });
     let list = get(&state, "/api/artworks").await.json();
     assert_eq!(
@@ -750,6 +751,9 @@ fn openapi_document_describes_every_route() {
             "/api/sync/snapshot",
             "/api/sync/status",
             "/api/tags",
+            "/api/tags/bulk",
+            "/api/tags/{id}",
+            "/api/tags/{id}/merge",
             "/api/trash",
             "/api/trash/empty",
         ]

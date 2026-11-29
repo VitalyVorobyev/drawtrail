@@ -96,6 +96,12 @@ pub fn app(state: AppState) -> Router {
         .route("/pages/{id}/preview", get(pages::get_page_preview))
         .route("/assets/{id}", delete(upload::delete_attachment))
         .route("/tags", get(tags::list_tags))
+        .route("/tags/bulk", post(tags::bulk_tags))
+        .route(
+            "/tags/{id}",
+            patch(tags::update_tag).delete(tags::delete_tag),
+        )
+        .route("/tags/{id}/merge", post(tags::merge_tag))
         .route("/trash", get(trash::list_trash))
         .route("/trash/empty", post(trash::empty_trash))
         .route("/media/{sha256}/original", get(media::get_original))
@@ -147,6 +153,10 @@ pub fn app(state: AppState) -> Router {
         favorites::remove_favorite,
         tags::set_artwork_tags,
         tags::list_tags,
+        tags::bulk_tags,
+        tags::update_tag,
+        tags::merge_tag,
+        tags::delete_tag,
         stories::put_story,
         stories::list_story_revisions,
         stories::list_comments,

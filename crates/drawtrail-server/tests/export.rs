@@ -669,3 +669,80 @@ async fn a_database_snapshot_is_a_complete_copy() {
     assert!(!ok);
     assert_eq!(again["code"], "output_exists");
 }
+
+#[tokio::test]
+async fn tags_come_back_with_colour_cover_and_the_ones_nothing_carries() {
+    let fixture = fixture().await;
+    let manifest = read_manifest(&fixture.export);
+    let tags = manifest["tables"]["tag"].as_array().unwrap();
+    let paper = tags.iter().find(|tag| tag["label"] == "Paper").unwrap();
+    assert_eq!(paper["color"], "teal");
+    assert!(paper["cover_artwork_id"].is_string());
+    assert!(tags.iter().any(|tag| tag["label"] == "leftover"));
+
+    let restored = fixture.root.path().join("restored");
+    let report = restore(&fixture.export, &restored).await;
+    assert!(report.ok, "{:?}", report.problems);
+    let state = AppState::open(&restored).await.unwrap();
+    let listed = get(&state, "/api/tags").await.expect(StatusCode::OK);
+    let summary: Vec<(&str, u64, &str)> = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tag| {
+            (
+                tag["label"].as_str().unwrap(),
+                tag["artwork_count"].as_u64().unwrap(),
+                tag["color"].as_str().unwrap_or("-"),
+            )
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            ("Dragons", 1, "-"),
+            ("leftover", 0, "-"),
+            ("Paper", 2, "teal"),
+            ("sea", 1, "-"),
+        ]
+    );
+    assert_eq!(listed[2]["cover_artwork_id"], paper["cover_artwork_id"]);
+    assert_eq!(listed[2]["cover"]["artwork_id"], paper["cover_artwork_id"]);
+    state.close().await;
+
+    // An export written before tags had a colour or a cover has neither column. It is the
+    // same manifest version and restores, with tags as they were then.
+    let old = fixture.root.path().join("export-old");
+    copy_dir(&fixture.export, &old);
+    let mut manifest = read_manifest(&old);
+    manifest["library"]["schema_version"] = json!(2);
+    for tag in manifest["tables"]["tag"].as_array_mut().unwrap() {
+        let tag = tag.as_object_mut().unwrap();
+        tag.remove("color");
+        tag.remove("cover_artwork_id");
+    }
+    write_manifest(&old, &manifest);
+    let from_old = fixture.root.path().join("restored-old");
+    let report = restore(&old, &from_old).await;
+    assert!(report.ok, "{:?}", report.problems);
+    let rows = table_rows(&from_old).await;
+    assert_eq!(rows["tag"].len(), 4);
+    assert!(
+        rows["tag"]
+            .iter()
+            .all(|tag| tag["color"].is_null() && tag["cover_artwork_id"].is_null())
+    );
+    assert_eq!(
+        rows["artwork_tag"],
+        table_rows(&fixture.library).await["artwork_tag"]
+    );
+
+    // A cover that names no artwork is a broken reference like any other.
+    refused(&fixture, "cover", "broken_reference", |export| {
+        let mut manifest = read_manifest(export);
+        manifest["tables"]["tag"][0]["cover_artwork_id"] =
+            json!("0190a000-0000-7000-8000-000000000000");
+        write_manifest(export, &manifest);
+    })
+    .await;
+}

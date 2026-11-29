@@ -516,6 +516,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tags/bulk": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["bulk_tags"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tags/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["delete_tag"];
+        options?: never;
+        head?: never;
+        patch: operations["update_tag"];
+        trace?: never;
+    };
+    "/api/tags/{id}/merge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["merge_tag"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/trash": {
         parameters: {
             query?: never;
@@ -617,6 +665,7 @@ export interface components {
             /** @description When the artwork entered the library. Never a creation date. */
             created_at: string;
             created_date: components["schemas"]["PartialDate"];
+            group_tag: components["schemas"]["GroupTag"] | null;
             id: string;
             /** @description Whether the acting profile marked it as a favourite. */
             is_favorite: boolean;
@@ -630,6 +679,7 @@ export interface components {
         };
         /** @description A tag on an artwork. */
         ArtworkTag: {
+            color: components["schemas"]["TagColor"] | null;
             /** @description False for a suggestion nobody has accepted yet. */
             confirmed: boolean;
             created_at: string;
@@ -690,6 +740,24 @@ export interface components {
              */
             file: string;
             role: components["schemas"]["AttachmentRole"];
+        };
+        /** @description Tags to put on and take off many artworks at once. */
+        BulkTags: {
+            /** @description Labels to put on every artwork; tags are created as needed. Up to 20. */
+            add?: string[];
+            /** @description Up to 1000 artwork IDs. */
+            artwork_ids: string[];
+            /** @description Labels to take off every artwork; a label that is no tag is ignored. Up to 20. */
+            remove?: string[];
+        };
+        /** @description What a bulk change did. Every ID of the request is in exactly one list. */
+        BulkTagsResult: {
+            /** @description IDs that are no artwork. */
+            not_found: string[];
+            /** @description Artworks left as they were because they are in the trash. */
+            skipped_trashed: string[];
+            /** @description Artworks that now carry every added tag and none of the removed ones. */
+            tagged: string[];
         };
         /** @description A remark on an artwork by any profile. Never the artist's voice. */
         Comment: {
@@ -774,6 +842,12 @@ export interface components {
          * @description Raw file content, as it appears in the OpenAPI document.
          */
         FileBytes: string;
+        /** @description The tag a row of a grouped list stands under. */
+        GroupTag: {
+            color: components["schemas"]["TagColor"] | null;
+            id: string;
+            label: string;
+        };
         Health: {
             status: string;
             version: string;
@@ -974,12 +1048,40 @@ export interface components {
             phase: components["schemas"]["SyncPhase"] | null;
             primary_url: string;
         };
-        /** @description A tag with the number of artworks (outside the trash) that carry it. */
-        TagCount: {
-            /** Format: int32 */
+        /** @description A tag, with what the works outside the trash say about it. */
+        Tag: {
+            /**
+             * Format: int32
+             * @description How many works outside the trash carry it. Zero for a tag nothing carries any more.
+             */
             artwork_count: number;
+            color: components["schemas"]["TagColor"] | null;
+            cover: components["schemas"]["TagCover"] | null;
+            /** @description The work chosen as the cover; null when none was chosen. */
+            cover_artwork_id: string | null;
+            created_at: string;
             id: string;
             label: string;
+            /** @description When the tag was last put on a work that is outside the trash. */
+            last_tagged_at: string | null;
+        };
+        /**
+         * @description A tag's colour: a key of the app's fixed palette, never a colour value.
+         * @enum {string}
+         */
+        TagColor: "red" | "orange" | "yellow" | "green" | "teal" | "blue" | "violet" | "pink";
+        /** @description The picture that stands for a tag. */
+        TagCover: {
+            /** @description The work it comes from. */
+            artwork_id: string;
+            /** Format: int32 */
+            height: number | null;
+            thumbnail_url: string;
+            /**
+             * Format: int32
+             * @description Pixel size of the picture the URL shows; null when it could not be read.
+             */
+            width: number | null;
         };
         TagLabels: {
             /**
@@ -987,6 +1089,18 @@ export interface components {
              *     labels differing only in case are the same tag.
              */
             labels: string[];
+        };
+        TagMerge: {
+            /** @description ID of the tag that takes over the works. It keeps its own label. */
+            into: string;
+        };
+        /** @description Fields to change; absent fields stay as they are. Nullable fields are cleared with null. */
+        TagPatch: {
+            color?: components["schemas"]["TagColor"] | null;
+            /** @description A work outside the trash that carries the tag; null lets the newest one stand in. */
+            cover_artwork_id?: string | null;
+            /** @description The new label. `409 tag_exists` when another tag has it (in any case). */
+            label?: string | null;
         };
         /**
          * @description Who or what supplied a tag link.
@@ -1024,8 +1138,15 @@ export interface operations {
                 sort?: "imported" | "created";
                 /** @description `true`: only favourites of the acting profile. */
                 favorite?: boolean;
-                /** @description Only works with this tag label (case-insensitive). */
-                tag?: string;
+                /**
+                 * @description Only works with this tag label (case-insensitive). Repeat it (`tag=a&tag=b`) for works
+                 *     that carry every one of the tags.
+                 */
+                tag?: string[];
+                /** @description `true`: only works without any tag. */
+                untagged?: boolean;
+                /** @description `tag`: rows come grouped by tag, each with its `group_tag`. */
+                group?: "tag";
             };
             header?: {
                 /** @description Acting profile ID; defaults to the first profile */
@@ -3033,7 +3154,205 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TagCount"][];
+                    "application/json": components["schemas"]["Tag"][];
+                };
+            };
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    bulk_tags: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Acting profile ID; recorded as the source of added tags */
+                "X-Drawtrail-Profile"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BulkTags"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkTagsResult"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `too_many_tags`: a work would carry more than 50. Nothing was changed */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_tag: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Tag ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The tag is gone from every work. No work was deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    update_tag: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Tag ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TagPatch"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Tag"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `tag_exists`: another tag has that label */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    merge_tag: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description ID of the tag that goes away */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TagMerge"];
+            };
+        };
+        responses: {
+            /** @description The tag that took over */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Tag"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
             500: {

@@ -423,6 +423,44 @@ pub async fn populate(state: &AppState) {
     )
     .await
     .expect(ok);
+
+    // Tags as the family manages them: one put on two works at once, one with a colour and
+    // a chosen cover, and one that nothing carries any more.
+    call(
+        state,
+        Method::POST,
+        "/api/tags/bulk",
+        Some(&parent),
+        Some(json!({ "artwork_ids": [first_id, id(&third)], "add": ["Paper", "leftover"] })),
+    )
+    .await
+    .expect(ok);
+    call(
+        state,
+        Method::POST,
+        "/api/tags/bulk",
+        Some(&parent),
+        Some(json!({ "artwork_ids": [first_id, id(&third)], "remove": ["leftover"] })),
+    )
+    .await
+    .expect(ok);
+    let tags = get(state, "/api/tags").await.expect(ok);
+    let paper = tags
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tag| tag["label"] == "Paper")
+        .map(id)
+        .unwrap();
+    call(
+        state,
+        Method::PATCH,
+        &format!("/api/tags/{paper}"),
+        Some(&child),
+        Some(json!({ "color": "teal", "cover_artwork_id": first_id })),
+    )
+    .await
+    .expect(ok);
     state.derivatives.idle().await;
 }
 
