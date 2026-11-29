@@ -1,0 +1,17 @@
+node_modules/
+dist/
+target/
+.DS_Store
+*.log
+.env
+.env.*
+
+# Runtime library data: never commit real artwork or family metadata.
+/data/
+/library/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+
+.claude/settings.local.json
+.claude/worktrees/

@@ -1,0 +1,7 @@
+{
+  "extends": "@vitavision/config-ts/tsconfig.json",
+  "compilerOptions": {
+    "types": ["vite/client"]
+  },
+  "include": ["src", "vite.config.ts", "vitest.config.ts"]
+}

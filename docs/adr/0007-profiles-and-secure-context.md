@@ -1,0 +1,31 @@
+# 0007 — Profiles without accounts; HTTPS through Tailscale
+
+- Status: Accepted (Tailscale agreed by the family, 2026-11-29)
+- Date: 2026-11-29
+
+## Context
+
+One family uses the app on a home network. Real accounts and passwords would add friction and little safety. But two things do need attention:
+
+- The app must know who is acting, to keep the artist's voice and the parent's apart.
+- Browsers allow microphone recording and installing a web app only over HTTPS. A plain `http://192.168…` address is not enough. Camera capture through a file input is not affected.
+
+## Decision
+
+**Profiles (accepted)**
+
+- No accounts, e-mail addresses or passwords. A profile picker selects who is acting.
+- Adult profiles may set a PIN. It guards destructive actions: emptying the trash, restore, settings.
+- The network is the trust boundary. The app is never exposed to the public internet.
+
+**Secure context (accepted)**
+
+- Use Tailscale Serve on the Mac mini. It gives a stable `https://` name with a valid certificate, reachable from the family's devices at home and away, and from nowhere else.
+
+Alternative: a home-made certificate authority (for example mkcert) with its root installed on each device. No third party; more set-up per device; no access away from home.
+
+## Consequences
+
+- The PIN is a guard against accidents, not against a determined family member.
+- Tailscale needs a free account and its coordination service. Artwork never passes through it in readable form, but this is a third-party service, which the family has agreed to.
+- Development and first use work over plain HTTP at home; audio recording and installing the app on a phone need the Tailscale address.

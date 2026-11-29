@@ -1,0 +1,24 @@
+/* Placeholder tokens. The real DrawTrail design tokens arrive with ticket M0-6 (ADR 0005). */
+:root {
+  color-scheme: light dark;
+  --paper: light-dark(#fbf7ef, #1d1b18);
+  --ink: light-dark(#26221c, #f1ebdf);
+  --ink-muted: light-dark(#6f675b, #a89f90);
+}
+
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: ui-rounded, "Avenir Next", system-ui, sans-serif;
+}
+
+.shell {
+  max-width: 40rem;
+  margin: 20vh auto 0;
+  padding: 0 1.5rem;
+}
+
+.tagline {
+  color: var(--ink-muted);
+}

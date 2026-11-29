@@ -1,0 +1,27 @@
+{
+  "name": "drawtrail",
+  "private": true,
+  "type": "module",
+  "packageManager": "bun@1.4.2",
+  "workspaces": [
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "bun run --cwd apps/web dev",
+    "build": "bun run --cwd apps/web build",
+    "typecheck": "bun run --cwd apps/web typecheck",
+    "test": "bun run --cwd apps/web test",
+    "lint": "oxlint --max-warnings 0",
+    "format": "oxfmt",
+    "format:check": "oxfmt --check",
+    "check": "bun run lint && bun run format:check && bun run typecheck && bun run test && bun run build"
+  },
+  "devDependencies": {
+    "@vitavision/config-oxlint": "0.1.0",
+    "@vitavision/config-ts": "0.2.0",
+    "oxfmt": "0.80.0",
+    "oxlint": "1.95.0",
+    "oxlint-tsgolint": "7.0.2009",
+    "typescript": "7.0.2"
+  }
+}

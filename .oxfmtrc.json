@@ -1,0 +1,6 @@
+{
+  "$schema": "./node_modules/oxfmt/configuration_schema.json",
+  "printWidth": 140,
+  "sortPackageJson": false,
+  "ignorePatterns": ["**/*.md", "**/*.toml", "**/dist/**", "target/**", "bun.lock", "apps/web/src/api/generated/**"]
+}
