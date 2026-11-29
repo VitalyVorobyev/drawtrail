@@ -4,7 +4,7 @@ import type { RenderResult } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { vi } from "vitest";
 
-import type { ArtworkDetail, ArtworkList, ArtworkSummary, Library, Profile } from "../api/types";
+import type { ArtworkDetail, ArtworkList, ArtworkSummary, BulkTags, Library, Profile, Tag, TagPatch } from "../api/types";
 import { AppRoutes, Providers, createQueryClient } from "../App";
 
 export const artist: Profile = {
@@ -47,6 +47,22 @@ export function work(id: string, overrides: Partial<ArtworkSummary> = {}): Artwo
     state: "finished",
     title: null,
     trashed_at: null,
+    tag_ids: [],
+    group_tag: null,
+    ...overrides,
+  };
+}
+
+export function tag(id: string, label: string, overrides: Partial<Tag> = {}): Tag {
+  return {
+    id,
+    label,
+    color: null,
+    artwork_count: 0,
+    cover_artwork_id: null,
+    cover: null,
+    last_tagged_at: null,
+    created_at: "2026-02-01T10:00:00Z",
     ...overrides,
   };
 }
@@ -114,6 +130,11 @@ export interface FakeServer {
   works: ArtworkSummary[];
   /** Works in the trash. */
   trash?: ArtworkSummary[];
+  /**
+   * The library's tags; none when left out. Works carry them through `tag_ids`. When given, the
+   * list of works honours `tag`, `untagged` and `group`, and counts are worked out from the works.
+   */
+  tags?: Tag[];
   /** The PIN of every profile with `has_pin`. */
   pin?: string;
   /** What `GET /api/library` answers; the family's own library when left out. */
@@ -140,6 +161,32 @@ export const replicaLibrary: Library = {
 
 function json(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+}
+
+/** The tags as the server lists them: by label, each with the number of works that carry it. */
+function countedTags(server: FakeServer): Tag[] {
+  return (server.tags ?? [])
+    .map((candidate) => ({ ...candidate, artwork_count: server.works.filter((item) => item.tag_ids.includes(candidate.id)).length }))
+    .sort((a, b) => a.label.toLowerCase().localeCompare(b.label.toLowerCase()));
+}
+
+/** The works a list request answers with. Filters by tag only when the fake library has tags. */
+function listedWorks(server: FakeServer, query: URLSearchParams): ArtworkSummary[] {
+  const tags = server.tags;
+  if (!tags) return server.works;
+  const wanted = query.getAll("tag").map((label) => tags.find((candidate) => candidate.label.toLowerCase() === label.toLowerCase())?.id);
+  const works = server.works.filter(
+    (item) =>
+      wanted.every((id) => id !== undefined && item.tag_ids.includes(id)) &&
+      (query.get("untagged") !== "true" || item.tag_ids.length === 0),
+  );
+  if (query.get("group") !== "tag") return works;
+  const sections = countedTags(server).flatMap((candidate) =>
+    works
+      .filter((item) => item.tag_ids.includes(candidate.id))
+      .map((item) => ({ ...item, group_tag: { id: candidate.id, label: candidate.label, color: candidate.color } })),
+  );
+  return [...sections, ...works.filter((item) => item.tag_ids.length === 0)];
 }
 
 /** Replaces `fetch` with a tiny in-memory DrawTrail API. Returns the mock, for assertions on requests. */
@@ -170,7 +217,81 @@ export function stubServer(server: FakeServer) {
       const body = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as { pin?: string };
       return Promise.resolve(json(200, { valid: body.pin === server.pin }));
     }
-    if (url.pathname === "/api/tags" && method === "GET") return Promise.resolve(json(200, []));
+    if (url.pathname === "/api/tags" && method === "GET") return Promise.resolve(json(200, countedTags(server)));
+    if (url.pathname === "/api/tags/bulk" && method === "POST") {
+      const body = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as BulkTags;
+      const key = (label: string) => label.trim().toLowerCase();
+      const idsOf = (labels: readonly string[] | undefined, create: boolean) =>
+        (labels ?? []).flatMap((label) => {
+          let found = (server.tags ?? []).find((candidate) => key(candidate.label) === key(label));
+          if (!found && create) {
+            found = tag(`tag-${(server.tags ?? []).length + 1}`, label.trim());
+            server.tags = [...(server.tags ?? []), found];
+          }
+          return found ? [found.id] : [];
+        });
+      const add = idsOf(body.add, true);
+      const remove = new Set(idsOf(body.remove, false));
+      server.works = server.works.map((candidate) =>
+        body.artwork_ids.includes(candidate.id)
+          ? { ...candidate, tag_ids: [...new Set([...candidate.tag_ids, ...add])].filter((id) => !remove.has(id)) }
+          : candidate,
+      );
+      const known = new Set(server.works.map((candidate) => candidate.id));
+      return Promise.resolve(
+        json(200, {
+          tagged: body.artwork_ids.filter((id) => known.has(id)),
+          skipped_trashed: [],
+          not_found: body.artwork_ids.filter((id) => !known.has(id)),
+        }),
+      );
+    }
+    const merge = /^\/api\/tags\/([^/]+)\/merge$/.exec(url.pathname);
+    if (merge && method === "POST") {
+      const body = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as { into: string };
+      const from = merge[1] ?? "";
+      server.works = server.works.map((candidate) =>
+        candidate.tag_ids.includes(from)
+          ? { ...candidate, tag_ids: [...new Set(candidate.tag_ids.map((id) => (id === from ? body.into : id)))] }
+          : candidate,
+      );
+      server.tags = (server.tags ?? []).filter((candidate) => candidate.id !== from);
+      return Promise.resolve(
+        json(
+          200,
+          countedTags(server).find((candidate) => candidate.id === body.into),
+        ),
+      );
+    }
+    const oneTag = /^\/api\/tags\/([^/]+)$/.exec(url.pathname);
+    if (oneTag && method === "PATCH") {
+      const patch = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as TagPatch;
+      const clash = (server.tags ?? []).some(
+        (candidate) => candidate.id !== oneTag[1] && candidate.label.toLowerCase() === patch.label?.toLowerCase(),
+      );
+      if (clash) return Promise.resolve(json(409, { code: "tag_exists", field: "label" }));
+      server.tags = (server.tags ?? []).map((candidate) =>
+        candidate.id === oneTag[1]
+          ? {
+              ...candidate,
+              ...(typeof patch.label === "string" ? { label: patch.label } : {}),
+              ...(patch.color === undefined ? {} : { color: patch.color }),
+              ...(patch.cover_artwork_id === undefined ? {} : { cover_artwork_id: patch.cover_artwork_id }),
+            }
+          : candidate,
+      );
+      return Promise.resolve(
+        json(
+          200,
+          countedTags(server).find((candidate) => candidate.id === oneTag[1]),
+        ),
+      );
+    }
+    if (oneTag && method === "DELETE") {
+      server.tags = (server.tags ?? []).filter((candidate) => candidate.id !== oneTag[1]);
+      server.works = server.works.map((candidate) => ({ ...candidate, tag_ids: candidate.tag_ids.filter((id) => id !== oneTag[1]) }));
+      return Promise.resolve(new Response(null, { status: 204 }));
+    }
     if (url.pathname === "/api/profiles" && method === "GET") return Promise.resolve(json(200, server.profiles));
     if (url.pathname === "/api/profiles" && method === "POST") {
       const body = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as { display_name: string; kind: Profile["kind"] };
@@ -179,10 +300,25 @@ export function stubServer(server: FakeServer) {
       return Promise.resolve(json(201, created));
     }
     if (url.pathname === "/api/artworks" && method === "GET") {
-      const list: ArtworkList = { items: server.works, next_cursor: null };
+      const list: ArtworkList = { items: listedWorks(server, url.searchParams), next_cursor: null };
       return Promise.resolve(json(200, list));
     }
+    const restored = /^\/api\/artworks\/([^/]+)\/restore$/.exec(url.pathname);
+    if (restored && method === "POST") {
+      const found = (server.trash ?? []).find((candidate) => candidate.id === restored[1]);
+      if (!found) return Promise.resolve(json(404, { code: "not_found" }));
+      server.trash = (server.trash ?? []).filter((candidate) => candidate !== found);
+      server.works = [...server.works, found];
+      return Promise.resolve(json(200, detailOf(found)));
+    }
     const match = /^\/api\/artworks\/(.+)$/.exec(url.pathname);
+    if (match && method === "DELETE") {
+      const found = server.works.find((candidate) => candidate.id === match[1]);
+      if (!found) return Promise.resolve(json(404, { code: "not_found" }));
+      server.works = server.works.filter((candidate) => candidate !== found);
+      server.trash = [...(server.trash ?? []), found];
+      return Promise.resolve(json(200, { ...detailOf(found), trashed_at: "2026-03-01T10:00:00Z" }));
+    }
     if (match && method === "GET") {
       const found = server.works.find((candidate) => candidate.id === match[1]);
       return Promise.resolve(found ? json(200, detailOf(found)) : json(404, { code: "not_found" }));

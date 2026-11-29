@@ -1,7 +1,8 @@
 import { Moon, Plus, Sun } from "lucide-react";
-import { Link, Outlet } from "react-router";
+import { Link, Outlet, useMatch } from "react-router";
 
 import { useReadOnly } from "../api/queries";
+import { cn } from "../lib/cn";
 import { t } from "../messages";
 import { paths } from "../paths";
 import { Avatar } from "../profile/Avatar";
@@ -12,16 +13,20 @@ import { Button, IconButton } from "../ui/Button";
 import { ReplicaBanner } from "./ReplicaBanner";
 import { useTheme } from "./theme";
 
+const navLink = "flex h-11 items-center rounded-control px-2.5 font-display font-semibold text-ink-muted hover:text-ink";
+// The highlighter marks where you are.
+const navHere = "text-ink underline decoration-highlight decoration-4 underline-offset-8";
+
 /**
- * The frame around the Studio: one slim bar on top with the way in for new drawings, the look and
- * who is here. The drawings get everything else. (Worlds and Exhibitions are on hold; when they
- * come back, their navigation belongs here.)
+ * The frame around the Studio: one slim bar on top with the two places (the wall and the tags),
+ * the way in for new drawings, the look and who is here. The drawings get everything else.
  */
 export function AppShell() {
   const { acting, openPicker } = useProfile();
   const { openSheet } = useImport();
   const { theme, toggle } = useTheme();
   const readOnly = useReadOnly();
+  const onTags = useMatch(paths.tags) !== null;
 
   return (
     // The page reaches under notches (`viewport-fit=cover`); the frame keeps clear of them.
@@ -30,6 +35,15 @@ export function AppShell() {
         <Link to={paths.studio} className="rounded-control px-1 font-display text-title font-extrabold tracking-tight">
           {t("app.name")}
         </Link>
+        <nav aria-label={t("nav.label")} className="ml-1 flex items-center sm:ml-3">
+          {/* On a phone the name above is the way home; the bar has no room to say it twice. */}
+          <Link to={paths.studio} aria-current={onTags ? undefined : "page"} className={cn(navLink, "hidden sm:flex", !onTags && navHere)}>
+            {t("nav.studio")}
+          </Link>
+          <Link to={paths.tags} aria-current={onTags ? "page" : undefined} className={cn(navLink, onTags && navHere)}>
+            {t("nav.tags")}
+          </Link>
+        </nav>
 
         <div className="ml-auto flex items-center gap-1">
           {readOnly ? null : (

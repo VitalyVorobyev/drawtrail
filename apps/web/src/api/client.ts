@@ -47,6 +47,8 @@ function buildUrl(template: string, path?: Readonly<Record<string, string>>, que
     const search = new URLSearchParams();
     for (const [key, value] of Object.entries(query)) {
       if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") search.set(key, String(value));
+      // A list is sent as the name repeated: `tag=a&tag=b`.
+      else if (Array.isArray(value)) for (const item of value) search.append(key, String(item));
     }
     const text = search.toString();
     if (text) url += `?${text}`;

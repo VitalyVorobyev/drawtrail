@@ -32,6 +32,16 @@
   --danger-soft: light-dark(#fde6e1, #45201c);
   --ok: light-dark(#1c7048, #6fd3a0);
 
+  /* The marker set: a colour the family may give a tag. A mark beside the label, never text. */
+  --tag-red: light-dark(#c8372d, #ff8f85);
+  --tag-orange: light-dark(#c96a12, #ffab5c);
+  --tag-yellow: light-dark(#a88a00, #f2cf45);
+  --tag-green: light-dark(#2f8a4a, #74d08f);
+  --tag-teal: light-dark(#0f8a8a, #5fd0cc);
+  --tag-blue: light-dark(#2f6fd6, #86b2ff);
+  --tag-violet: light-dark(#7a4fd0, #b79cff);
+  --tag-pink: light-dark(#c8408f, #ff9ed0);
+
   /* The viewer is a dark room in both themes, so the drawing is the only bright thing */
   --stage: light-dark(#191b24, #090a0f);
   --stage-raised: light-dark(#2c2f3e, #1d1f2c);
@@ -73,6 +83,14 @@
   --color-danger: var(--danger);
   --color-danger-soft: var(--danger-soft);
   --color-ok: var(--ok);
+  --color-tag-red: var(--tag-red);
+  --color-tag-orange: var(--tag-orange);
+  --color-tag-yellow: var(--tag-yellow);
+  --color-tag-green: var(--tag-green);
+  --color-tag-teal: var(--tag-teal);
+  --color-tag-blue: var(--tag-blue);
+  --color-tag-violet: var(--tag-violet);
+  --color-tag-pink: var(--tag-pink);
   --color-stage: var(--stage);
   --color-stage-raised: var(--stage-raised);
   --color-stage-ink: var(--stage-ink);

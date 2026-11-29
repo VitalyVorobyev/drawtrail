@@ -76,7 +76,10 @@ export function ArtworkViewer() {
   const navigate = useNavigate();
   const client = useQueryClient();
   const { filters, search } = useWallFilters();
-  const wall = useWall(filters);
+  // Stepping follows the wall work by work, also when the wall shows them in sections per tag,
+  // where one work can stand in several places.
+  const stepping = useMemo(() => ({ ...filters, group: false }), [filters]);
+  const wall = useWall(stepping);
   const [panelOpen, setPanelOpen] = useState(() => window.matchMedia(WIDE).matches && readStored(PANEL_KEY) !== "closed");
 
   const works = useMemo(() => wall.data?.pages.flatMap((page) => page.items) ?? [], [wall.data]);

@@ -17,6 +17,16 @@ export const setFavorite = (artworkId: string, favorite: boolean) =>
 export const putTags = (artworkId: string, labels: string[]) =>
   apiSend<Ok<"set_artwork_tags">>("PUT", `/api/artworks/${id(artworkId)}/tags`, { labels } satisfies Body<"set_artwork_tags">);
 
+/** Puts tags on and takes tags off many works in one go. Up to 1000 works per call. */
+export const bulkTags = (change: Body<"bulk_tags">) => apiSend<Ok<"bulk_tags">>("POST", "/api/tags/bulk", change);
+
+export const patchTag = (tagId: string, patch: Body<"update_tag">) => apiSend<Ok<"update_tag">>("PATCH", `/api/tags/${id(tagId)}`, patch);
+
+export const mergeTag = (tagId: string, into: string) =>
+  apiSend<Ok<"merge_tag">>("POST", `/api/tags/${id(tagId)}/merge`, { into } satisfies Body<"merge_tag">);
+
+export const deleteTag = (tagId: string) => apiSend<null>("DELETE", `/api/tags/${id(tagId)}`);
+
 export const putStory = (artworkId: string, story: Body<"put_story">) =>
   apiSend<Ok<"put_story">>("PUT", `/api/artworks/${id(artworkId)}/story`, story);
 
