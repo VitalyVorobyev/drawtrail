@@ -36,24 +36,20 @@ A ticket marked **API done** has its server side finished and tested (endpoints 
 | M1-1 | Capture flow on the phone: camera, review, save; artist preselected | Photograph to saved in under ten seconds, no typing |
 | M1-2 | Correction editor: four corners and quarter-turn rotation, stored as a recipe; server-side warp. **API done**; left: the editor | Recipe can be changed and reset; the original file is byte-identical afterwards |
 | M1-3 | Batch import: many files or a folder, resumable, duplicates flagged by hash, photo dates offered as suggestions | Interrupting and re-running creates no duplicates and loses nothing |
-| M1-4 | Multi-page works and attachments: add, reorder, remove pages; attach project file and time-lapse. **API done**; left: the UI, and the export round-trip (with M1-11) | A ten-page sketchbook and a digital work with its project file both round-trip through export |
+| M1-4 | Multi-page works and attachments: add, reorder, remove pages; attach project file and time-lapse. **API done**; left: the UI (the export round-trip is tested) | A ten-page sketchbook and a digital work with its project file both round-trip through export |
 | M1-5 | Details: title, approximate date with precision, medium, state, where the paper is kept. **API done** (with `sort=created`); left: the form | "Summer 2024", "2023" and "unknown" can each be entered and sort sensibly |
 | M1-6 | Profiles: picker, add and edit, optional PIN for adults. **API done**; left: picker and settings UI | Favourites and authorship follow the chosen profile |
 | M1-7 | Favourites and tags, with filters on the wall. **API done**; left: the UI | Each profile sees its own favourites |
 | M1-8 | Stories as text, and parent comments, shown separately. **API done**; left: the UI | Editing a story keeps the previous version |
 | M1-9 | Stories as audio: record, play, replace. **API done** (upload, typed playback with ranges); left: recording and playback UI | Works on the phone and the iPad (depends on M1-S1) |
 | M1-10 | Trash: delete, undo, empty (adult only), file clean-up. **API done**; left: the UI | A file shared by two works survives deleting one of them |
-| M1-11 | Export and restore, with verification and safe handling of bad archives | Round-trip test passes; corrupted, truncated and path-escaping archives are rejected with a clear report |
-| M1-12 | Home-network access: bind address setting, secure context per ADR 0007 | Phone, iPad and Mac all reach it by one stable address |
-| M1-13 | Run as a service on the Mac mini; integrity-check command | Survives a reboot; the check reports orphans and missing files |
+| M1-12 | First real installation, following [DEPLOYMENT](DEPLOYMENT.md): `scripts/install.sh` on the Mac mini (primary) and the MacBook (replica), Tailscale Serve, the app on the phone's home screen, an update from the MacBook with `scripts/remote-update.sh`, and the manual restore drill of ADR 0008. **Server, scripts and guide done**; none of this has run on the real machines or under launchd yet | Phone, iPad and Mac all reach it by one stable address; it survives a reboot of the mini; the MacBook's copy is equal; an export restored on the MacBook passes `verify`; the guide is corrected where it was wrong |
 | M1-14 | Automatic corner detection as a suggestion in the correction editor | Corners are pre-placed correctly on most plain-background photos; always adjustable |
 
 ## Replica (ADR 0012)
 
 | ID | Goal | Done when |
 |---|---|---|
-| R-1 | Primary: snapshot and original-listing endpoints | A consistent snapshot can be fetched while writes are happening |
-| R-2 | Replica role: pull, verify, atomic swap, read-only API, timer | A replica started empty becomes a byte-identical copy; an interrupted pull leaves the old copy usable |
 | R-3 | Web app shows replica state and last sync; write controls hidden | Visible on every screen of a replica |
 
 ## M2 — Worlds (coarse)

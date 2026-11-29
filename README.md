@@ -10,7 +10,7 @@ The first and only customer is the developer's own family. Working name; not leg
 
 ## Status
 
-Milestones M0 and M1 in progress. The server works: library directory and database, content-addressed media store, thumbnails and previews, and the JSON API of the Studio (details, pages, corrections, favourites, tags, stories, comments, trash, profiles). It serves the built web app. The web app has its own look (light and dark), a profile picker, the Studio wall (a virtualised grid of every work), import by drag-and-drop or file picker, and a full-screen viewer with zoom, pan and previous / next. Worlds and Exhibitions are empty states; titles, dates and the rest of the Studio API have no UI yet. Next: [docs/BACKLOG.md](docs/BACKLOG.md).
+Milestones M0 and M1 in progress. The server works: library directory and database, content-addressed media store, thumbnails and previews, and the JSON API of the Studio (details, pages, corrections, favourites, tags, stories, comments, trash, profiles). It exports and restores the library, checks its integrity, runs as a read-only replica of another server, and installs as a service on a Mac ([docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)). It serves the built web app. The web app has its own look (light and dark), a profile picker, the Studio wall (a virtualised grid of every work), import by drag-and-drop or file picker, and a full-screen viewer with zoom, pan and previous / next. Worlds and Exhibitions are empty states; titles, dates and the rest of the Studio API have no UI yet. Next: [docs/BACKLOG.md](docs/BACKLOG.md).
 
 ## Documents
 
@@ -20,6 +20,7 @@ Milestones M0 and M1 in progress. The server works: library directory and databa
 | [docs/CONCEPT_REVIEW.md](docs/CONCEPT_REVIEW.md) | Critique of the first concept, existing analogs, what changed |
 | [docs/DOMAIN_MODEL.md](docs/DOMAIN_MODEL.md) | Entities and invariants |
 | [docs/SYSTEM_DESIGN.md](docs/SYSTEM_DESIGN.md) | How the parts fit: server, storage, capture, backup, testing |
+| [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Installing on the Mac mini and the MacBook, Tailscale, updating, export and restore |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | Milestones and their "done when" |
 | [docs/BACKLOG.md](docs/BACKLOG.md) | Tickets, spikes, open questions |
 | [docs/adr/](docs/adr/README.md) | Decision records |
@@ -37,6 +38,7 @@ apps/web                  React web app
   src/studio              the wall and import
   src/viewer              full-screen detail view
 crates/drawtrail-server   Rust server: API, media store, serves the web app
+scripts/                  install, update and uninstall as a macOS service (docs/DEPLOYMENT.md)
 tools/api-types           isolated toolchain that generates TypeScript types from the API (ADR 0006)
 docs/                     product, design, decisions, backlog
 ```
@@ -62,6 +64,15 @@ bun install
 | Apply formatting | `bun run format` · `cargo fmt` |
 | All server checks | `cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test` |
 | Print the OpenAPI document | `cargo run -p drawtrail-server -- openapi` |
+| Export the library to a ZIP or a directory | `cargo run -p drawtrail-server -- export --out backup.zip` |
+| Restore an export as the library (which must not exist yet) | `DRAWTRAIL_LIBRARY=./restored cargo run -p drawtrail-server -- restore --from backup.zip` |
+| Check the library: database, every original re-hashed, orphans | `cargo run -p drawtrail-server -- verify` |
+| Copy the database consistently to one file | `cargo run -p drawtrail-server -- snapshot --out copy.sqlite` |
+| Install as a service on this Mac (primary, or `--role replica --primary-url URL`) | `scripts/install.sh` |
+| Update an installation: pull, build, snapshot, install, restart, roll back on failure | `scripts/update.sh` |
+| Update another Mac over SSH | `scripts/remote-update.sh <ssh-host> [repo-path]` |
+| Remove the service and its files (never the library) | `scripts/uninstall.sh` |
+| Check the scripts | `shellcheck -x scripts/*.sh` |
 | Regenerate the committed API contract (`apps/web/src/api/generated/`) after changing API types | `bun run api:generate` |
 
 Health check: `curl http://127.0.0.1:4780/api/health`.
@@ -81,7 +92,7 @@ All under `/api`. Errors are `{ "code": "...", "field": "..." }`. The full contr
 | Endpoint | Purpose |
 |---|---|
 | `GET /health` | Liveness and version |
-| `GET /library` | Library ID, name and role |
+| `GET /library` | Library ID, name and `role` (`primary` or `replica`); for a replica also `replica`: its primary, last pull, outcome and counts |
 | `GET /profiles` · `POST /profiles` · `PATCH /profiles/{id}` | List, add and edit profiles (name, kind, birth date) |
 | `PUT /profiles/{id}/pin` · `POST /profiles/{id}/verify-pin` | Set, change or remove an adult's PIN (4 to 8 digits); check one. Only `has_pin` is ever returned |
 | `GET /artworks?cursor=&limit=&artist=&sort=&favorite=&tag=` | The wall, without the trash. `sort=imported` (default, newest import first) or `created` (latest creation date first, unknown dates last as their own group). Each work has its cover: hash, pixel size, thumbnail URL |
@@ -101,12 +112,19 @@ All under `/api`. Errors are `{ "code": "...", "field": "..." }`. The full contr
 | `GET /trash` · `POST /trash/empty` | Works in the trash; empty it (adult profile, with its PIN if it has one) |
 | `GET /media/{sha256}/original` | The imported bytes, with range support |
 | `GET /media/{sha256}/thumb` · `/preview` | JPEG derivatives (about 400 px and 2000 px), made on demand |
+| `GET /export?profile=` | The whole library as a ZIP download: `manifest.json` and `originals/<sha256>`. Adult profile only (header, or `profile` for a plain link) |
+| `GET /sync/snapshot` · `GET /sync/originals?after=&limit=` | For a replica: a consistent copy of the database; every original's hash and size, paged |
+| `GET /sync/status` · `POST /sync/pull?wait=` | On a replica: state of the copy; pull now (`202`, or `200` with the outcome when `wait=true`). `409 not_a_replica` on a primary |
 
 The acting profile is the `X-Drawtrail-Profile` request header (a profile ID); without it the first profile acts. It decides whose favourites are shown and who is recorded as author; it is not a security mechanism.
 
 Use the URLs the API returns rather than building them. A page's and a cover's `thumbnail_url` and `preview_url` show the corrected picture when the page has a recipe, and change whenever the recipe changes, so they can be cached forever; an asset's URLs and `/original` always show the image as imported.
 
 Emptying the trash deletes the works in it for good. A file leaves the disk only when no other artwork uses the same bytes.
+
+The commands `export`, `restore`, `verify` and `snapshot` work on the library named by `DRAWTRAIL_LIBRARY`, print one JSON document and end with status 0 (fine), 1 (failed, or problems found) or 2 (wrong usage). `export`, `verify` and `snapshot` only read and can run next to a running server. `restore` checks every checksum and every reference first and creates nothing if anything is wrong; its report lists each problem by code. An export has no thumbnails and no PIN hashes. Format and rules: [ADR 0008](docs/adr/0008-portable-backup.md).
+
+A replica (`DRAWTRAIL_ROLE=replica`) pulls from its primary at start and then on a timer: missing originals first, each verified by hash, then a database snapshot that replaces its own in one transaction. It answers every writing request with `409 { "code": "read_only_replica" }`. A failed pull leaves the previous copy in place. See [ADR 0012](docs/adr/0012-read-only-replica.md).
 
 HEIC thumbnails and previews need macOS (the server uses `/usr/bin/sips`); elsewhere HEIC files are stored and served but have no derivatives. See ADR 0003.
 
@@ -115,9 +133,14 @@ Settings (environment variables):
 | Variable | Default | Meaning |
 |---|---|---|
 | `DRAWTRAIL_LIBRARY` | `./library` | Library directory: database and media. Created if missing. The default is git-ignored; keep a real library outside the repository |
-| `DRAWTRAIL_ADDR` | `127.0.0.1:4780` | Address the server listens on |
+| `DRAWTRAIL_ADDR` | `127.0.0.1:4780` | Address the server listens on. Loopback, with Tailscale Serve in front; `0.0.0.0:4780` opens it to the home network over plain HTTP ([trade-off](docs/DEPLOYMENT.md#the-alternative-listening-on-the-home-network)) |
+| `DRAWTRAIL_ROLE` | `primary` | `primary`, or `replica`: a read-only copy of another server's library |
+| `DRAWTRAIL_PRIMARY_URL` | none | For a replica, required: the primary's address, `https://…` or `http://…` |
+| `DRAWTRAIL_SYNC_INTERVAL_SECS` | `300` | For a replica: seconds between pulls |
 | `DRAWTRAIL_WEB_DIR` | `apps/web/dist` if it exists | Directory with the built web app (`bun run build`). Served at `/` with `index.html` for the app's own routes. Without it the server is the API only |
 | `DRAWTRAIL_SERVER` | `http://127.0.0.1:4780` | Where the dev web server proxies `/api` |
+
+The scripts read `DRAWTRAIL_PREFIX` (where the service is installed; default `~/Library/Application Support/DrawTrail`), `DRAWTRAIL_KEEP_BACKUPS` (database snapshots kept by `update.sh`; default 10) and `DRAWTRAIL_KEEP_VERSIONS` (default 3).
 
 ## Privacy
 
