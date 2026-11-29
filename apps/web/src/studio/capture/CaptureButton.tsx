@@ -111,7 +111,9 @@ export function CaptureButton() {
         type="button"
         onClick={() => shoot("work")}
         className={cn(
-          "fixed right-4 z-20 flex h-16 items-center gap-2 rounded-pill bg-accent pr-6 pl-5 font-display text-lead font-bold text-accent-ink shadow-lift transition-transform active:scale-95 lg:hidden",
+          "fixed right-4 z-20 flex h-16 items-center gap-2 rounded-pill bg-accent pr-6 pl-5 font-display text-lead font-bold text-accent-ink shadow-lift transition-transform active:scale-95",
+          // For hands, not for a desk: on every phone and tablet, and on narrow windows.
+          "lg:hidden lg:pointer-coarse:flex",
           "bottom-[calc(env(safe-area-inset-bottom)+1rem)] md:bottom-6",
         )}
       >
@@ -199,16 +201,19 @@ function CaptureReview({ session, onShoot, onDone }: CaptureReviewProps) {
           }}
           className="animate-fade-in fixed inset-0 z-40 flex flex-col bg-stage text-stage-ink outline-none"
         >
-          <div className="relative grid min-h-0 flex-1 place-items-center p-3">
+          {/* The photo fills what the controls leave and never grows over them, whatever its shape. */}
+          <div className="relative min-h-0 flex-1">
             {picture ? (
               <img
                 src={picture}
                 alt={t("capture.photoAlt")}
                 onError={() => setLocalBroken(true)}
-                className="max-h-full max-w-full rounded-sheet object-contain shadow-lift"
+                className="absolute inset-3 size-[calc(100%-1.5rem)] object-contain"
               />
             ) : (
-              <Spinner label={t("common.loading")} className="text-stage-ink-muted" />
+              <div className="grid size-full place-items-center">
+                <Spinner label={t("common.loading")} className="text-stage-ink-muted" />
+              </div>
             )}
           </div>
 
