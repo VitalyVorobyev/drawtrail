@@ -1,7 +1,8 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { useQueryClient } from "@tanstack/react-query";
-import { Camera, Check, Crop, FilePlus2, RotateCw } from "lucide-react";
-import { useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { Camera, Check, Crop, FilePlus2, RotateCw, X } from "lucide-react";
+import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useSearchParams } from "react-router";
 
 import { errorMessage } from "../../api/errors";
 import { addToWall, applyDetail } from "../../api/queries";
@@ -14,7 +15,8 @@ import { CAPTURE_ARTIST_KEY, readStored, writeStored } from "../../lib/storage";
 import { t } from "../../messages";
 import { Avatar } from "../../profile/Avatar";
 import { useProfile } from "../../profile/ProfileContext";
-import { Button } from "../../ui/Button";
+import { useWakeLock } from "../../pwa/wakeLock";
+import { Button, IconButton } from "../../ui/Button";
 import { Spinner } from "../../ui/Spinner";
 import { showToast } from "../../ui/toast";
 import { IMPORT_ACCEPT } from "../import/files";
@@ -22,6 +24,14 @@ import { CaptureSession, defaultCaptureArtist } from "./captureSession";
 import type { CaptureCalls, CaptureState } from "./captureSession";
 
 type Session = CaptureSession<ArtworkDetail>;
+
+/**
+ * `/?do=capture` is where the installed app's "Photograph" shortcut opens (manifest.webmanifest).
+ * A page cannot open the camera by itself: the browser wants a tap first. So the shortcut lands on
+ * one big button, and that tap is the camera.
+ */
+const LAUNCH_PARAM = "do";
+const LAUNCH_CAPTURE = "capture";
 
 /**
  * Photograph a paper drawing: one tap opens the camera, the photo is sent while the review
@@ -38,6 +48,21 @@ export function CaptureButton() {
   const intent = useRef<"work" | "page">("work");
   const [session, setSession] = useState<Session | null>(null);
   const [open, setOpen] = useState(false);
+
+  const [params, setParams] = useSearchParams();
+  const asked = params.get(LAUNCH_PARAM) === LAUNCH_CAPTURE;
+  const [launching, setLaunching] = useState(asked);
+  useEffect(() => {
+    if (!asked) return;
+    // Remembered in state (a shortcut always loads the page afresh); the address goes back to the
+    // plain wall, so a reload does not ask again.
+    const next = new URLSearchParams(params);
+    next.delete(LAUNCH_PARAM);
+    setParams(next, { replace: true });
+  }, [asked, params, setParams]);
+
+  // Photographing a pile of drawings: the screen stays on between shots.
+  useWakeLock(launching || (session !== null && open));
 
   const calls = useMemo<CaptureCalls<ArtworkDetail>>(
     () => ({
@@ -84,6 +109,7 @@ export function CaptureButton() {
     fresh.add(file, previewUrl);
     setSession(fresh);
     setOpen(true);
+    setLaunching(false);
   };
 
   const shoot = (kind: "work" | "page") => {
@@ -121,6 +147,8 @@ export function CaptureButton() {
         {t("capture.button")}
       </button>
 
+      {launching && !(session && open) ? <CaptureLauncher onShoot={() => shoot("work")} onClose={() => setLaunching(false)} /> : null}
+
       {session && open ? (
         <CaptureReview
           session={session}
@@ -135,6 +163,42 @@ export function CaptureButton() {
     </>
   );
 }
+
+/** Where the "Photograph" shortcut lands: the whole screen is the way to the camera. */
+function CaptureLauncher({ onShoot, onClose }: { onShoot: () => void; onClose: () => void }) {
+  return (
+    <Dialog.Root open onOpenChange={(next) => !next && onClose()}>
+      <Dialog.Portal>
+        <Dialog.Content
+          aria-describedby={undefined}
+          className={cn("animate-fade-in fixed inset-0 z-40 flex flex-col bg-stage text-stage-ink outline-none", STAGE_INSETS)}
+        >
+          <div className="flex justify-end p-2">
+            <IconButton label={t("capture.launch.close")} variant="stage" onClick={onClose}>
+              <X size={22} />
+            </IconButton>
+          </div>
+          <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-6 px-6 pb-[max(2rem,env(safe-area-inset-bottom))] text-center">
+            <Dialog.Title className="text-title">{t("capture.launch.title")}</Dialog.Title>
+            <button
+              type="button"
+              autoFocus
+              onClick={onShoot}
+              className="flex size-44 flex-col items-center justify-center gap-2 rounded-pill bg-accent font-display text-lead font-bold text-accent-ink shadow-lift transition-transform focus-visible:outline-stage-ink active:scale-95"
+            >
+              <Camera size={56} aria-hidden="true" />
+              {t("capture.launch.button")}
+            </button>
+            <p className="max-w-[32ch] text-small text-stage-ink-muted">{t("capture.hint")}</p>
+          </div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}
+
+/** A full-screen stage keeps clear of the notch and the rounded corners; its own bottom bar minds the home indicator. */
+const STAGE_INSETS = "pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]";
 
 function statusLine(state: CaptureState<ArtworkDetail>): string {
   if (state.phase === "saved")
@@ -174,7 +238,10 @@ function CaptureReview({ session, onShoot, onDone }: CaptureReviewProps) {
     return (
       <Dialog.Root open onOpenChange={(next) => !next && setStraightening(false)}>
         <Dialog.Portal>
-          <Dialog.Content aria-describedby={undefined} className="fixed inset-0 z-40 flex flex-col bg-stage text-stage-ink outline-none">
+          <Dialog.Content
+            aria-describedby={undefined}
+            className={cn("fixed inset-0 z-40 flex flex-col bg-stage text-stage-ink outline-none", STAGE_INSETS)}
+          >
             <Dialog.Title className="sr-only">{t("correction.title")}</Dialog.Title>
             <CorrectionEditor
               page={page}
@@ -199,7 +266,7 @@ function CaptureReview({ session, onShoot, onDone }: CaptureReviewProps) {
             event.preventDefault();
             done.current?.focus({ preventScroll: true });
           }}
-          className="animate-fade-in fixed inset-0 z-40 flex flex-col bg-stage text-stage-ink outline-none"
+          className={cn("animate-fade-in fixed inset-0 z-40 flex flex-col bg-stage text-stage-ink outline-none", STAGE_INSETS)}
         >
           {/* The photo fills what the controls leave and never grows over them, whatever its shape. */}
           <div className="relative min-h-0 flex-1">

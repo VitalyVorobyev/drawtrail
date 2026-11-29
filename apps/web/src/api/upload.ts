@@ -1,3 +1,4 @@
+import { NO_ANSWER, reportStatus } from "../pwa/reachability";
 import { apiHeaders } from "./client";
 import { ApiError, CANCELLED, NETWORK_ERROR, errorFromBody } from "./errors";
 import type { ArtworkDetail, Asset, AttachmentRole } from "./types";
@@ -21,6 +22,7 @@ function uploadForm<T>(url: string, form: FormData, onProgress?: ProgressFn, sig
       if (event.lengthComputable && event.total > 0) onProgress?.(event.loaded / event.total);
     });
     xhr.addEventListener("load", () => {
+      reportStatus(xhr.status);
       let body: unknown = null;
       try {
         body = JSON.parse(xhr.responseText);
@@ -33,7 +35,10 @@ function uploadForm<T>(url: string, form: FormData, onProgress?: ProgressFn, sig
         reject(errorFromBody(xhr.status, body));
       }
     });
-    xhr.addEventListener("error", () => reject(new ApiError(0, NETWORK_ERROR)));
+    xhr.addEventListener("error", () => {
+      reportStatus(NO_ANSWER);
+      reject(new ApiError(0, NETWORK_ERROR));
+    });
     xhr.addEventListener("abort", () => reject(new ApiError(0, CANCELLED)));
     signal?.addEventListener("abort", () => xhr.abort(), { once: true });
 

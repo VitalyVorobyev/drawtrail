@@ -2,7 +2,7 @@
 
 How the family's two Macs run DrawTrail: the **Mac mini** is the primary (the one library that can be written to), the **MacBook** is a read-only replica (a full, verified second copy that also works when the mini is off). Decisions behind this: [ADR 0007](adr/0007-profiles-and-secure-context.md), [ADR 0008](adr/0008-portable-backup.md), [ADR 0012](adr/0012-read-only-replica.md).
 
-> **What has and has not been tried.** The scripts were run end to end into a temporary directory with `--no-service`: build, install, update, snapshot, health check, rollback, uninstall. Loading the LaunchAgent, surviving a reboot, Tailscale Serve, the home-screen app and the update over SSH have **not** been exercised yet. The first real installation is that test (backlog M1-12); correct this guide where it turns out wrong.
+> **What has and has not been tried.** The scripts were run end to end into a temporary directory with `--no-service`: build, install, update, snapshot, health check, rollback, uninstall. Loading the LaunchAgent, surviving a reboot, Tailscale Serve and the update over SSH have **not** been exercised yet. The installable app (section 3) was tried in desktop Chromium against the real server over `http://127.0.0.1`: manifest and icons, the service worker across reloads, the unreachable state and its recovery, an update of the build, the shortcut's address, and a share simulated as the form request Android sends. It has **not** run on Android Chrome, on iOS or iPadOS, from a home screen, through the Android share sheet or over Tailscale's HTTPS; the Tailscale steps for the phones are written from its documentation, not tried. The first real installation is that test (backlog M1-12, M1-17, and "First run on each device" below); correct this guide where it turns out wrong.
 
 ## What gets installed
 
@@ -84,13 +84,76 @@ Set `DRAWTRAIL_ADDR='0.0.0.0:4780'` in `config.env`, restart, and open `http://<
 
 Use it for a first look, not as the way the family reaches DrawTrail. Never forward the port on the router.
 
-## 3. On the phone and the iPad
+## 3. On the phones and the iPad
 
-1. Install Tailscale from the App Store, sign in, and leave it connected.
-2. Open the `https://<machine>.<tailnet>.ts.net` address in Safari.
-3. Share → Add to Home Screen. DrawTrail then opens full-screen like an app.
+DrawTrail installs from the browser as an app: an icon on the home screen, its own window, the camera a tap away (ADR 0013). Installing needs the HTTPS address from step 2; over plain `http://` the browser offers nothing.
 
-The icon needs Tailscale connected to reach the mini; at home and away alike.
+Every device needs Tailscale first, the Android phone included: the address exists only inside the tailnet.
+
+### Tailscale on each device
+
+| Device | Steps |
+|---|---|
+| Android phone | Install **Tailscale** from Google Play. Open it, sign in to the family's tailnet, allow the VPN connection when Android asks, and leave the switch on. To keep it on: Android Settings → Network & internet → VPN → Tailscale → **Always-on VPN**. |
+| iPhone, iPad | Install **Tailscale** from the App Store. Open it, sign in, allow the VPN configuration, and leave it connected. In the Tailscale app's settings, **VPN On Demand** reconnects by itself. |
+
+A child's device can be added without giving the child the account: sign in on it yourself, or invite the device from the Tailscale admin page. Check afterwards that the mini is listed in the app and that `https://<machine>.<tailnet>.ts.net` opens in the browser.
+
+### Install DrawTrail
+
+**Android (Chrome).**
+
+1. Open `https://<machine>.<tailnet>.ts.net` in Chrome and choose who is here.
+2. A card under the top bar says "Put DrawTrail on your home screen". Press **Install**, then confirm. (Without the card: Chrome's ⋮ menu → "Add to Home screen" → "Install".)
+3. Open DrawTrail from the home screen. It asks "who's here?" once more only if Chrome's data was cleared.
+
+What the installed app adds on Android:
+
+- **Long-press the icon → Photograph** opens straight on the camera button.
+- **Share → DrawTrail** from the gallery or the camera app adds the selected pictures as drawings of whoever is chosen in DrawTrail on that phone. They appear in the "Add drawings" list with progress, and pictures that are already in the library are flagged.
+
+**iPhone and iPad (Safari).**
+
+1. Open the address in Safari and choose who is here.
+2. Tap **Share** (the square with the arrow), then **Add to Home Screen**, then Add. The card in the app shows the same two steps.
+3. Open DrawTrail from the home screen and choose who is here again: on iOS the installed app keeps its own settings, apart from Safari's.
+
+iOS and iPadOS have no "Share → DrawTrail" for web apps. Add pictures there with **+** (which also offers the photo library) or **Photograph**.
+
+### How it behaves
+
+- **The home screen icon needs the mini.** With Tailscale off, or the mini off or asleep, the app still opens and says "Can't reach the studio at home". It keeps trying and continues by itself; nothing is lost by waiting. Nothing can be added in that state (a capture queue for it is M4).
+- **Updates arrive by themselves.** After `scripts/update.sh` on the mini, each device fetches the new version in the background the next time the app is opened (an app left open looks when it is brought to the front, at most every half hour). It then shows "A new version of DrawTrail is ready" with a **Reload** button; closing the app and opening it again does the same. If a device seems stuck on an old version: close the app completely and open it twice.
+- **The hint can be closed for good.** "Don't show this again" is remembered on that device; installing later still works from the browser's menu.
+- **Removing it** is removing the icon. On Android that also removes it from the share sheet.
+
+### First run on each device
+
+None of this can be tried on a development machine: Chrome on Android, Safari's home-screen mode, the Android share sheet and Tailscale's HTTPS only exist on the real devices. What was tried is listed at the top of this guide. Go through this once per device and correct the guide where it is wrong (backlog M1-12, M1-17).
+
+Every device:
+
+- [ ] Tailscale connected; the address opens in the browser with a valid certificate (no warning).
+- [ ] Installed; the icon shows the DrawTrail picture, not a letter or a screenshot.
+- [ ] Opens from the icon without browser bars. The top bar is clear of the status bar and the notch; the Photograph button is clear of the home indicator. Turn the device sideways and check again.
+- [ ] Light and dark: switch the device's appearance. The status bar area matches the page in both.
+- [ ] **Photograph** opens the camera, not the file list. Take three drawings in a row with "Another one"; the screen does not dim or lock in between. All three are on the wall, full resolution, upright.
+- [ ] Turn Tailscale off and open the app: "Can't reach the studio at home" appears instead of a browser error. Turn it on: the app continues by itself within a quarter of a minute, or at once with "Try again".
+- [ ] On the mini run `scripts/update.sh` with any newer commit. Close the app and open it: "A new version of DrawTrail is ready" appears within a minute; Reload shows the new version.
+
+Android phone only:
+
+- [ ] The "Install" card appeared by itself (if not: note what Chrome's menu offered instead).
+- [ ] Long-press the icon: "Photograph a drawing" and "Studio" are offered, with their own small icons. Photograph leads to one big button, and that to the camera.
+- [ ] In the gallery select one picture → Share → DrawTrail: it is added under the right name. Then five pictures at once, one of them the same as before: all arrive, the repeat is flagged as already in the library.
+- [ ] Share to DrawTrail while Tailscale is off: the app opens and says it can't reach the studio. Turn Tailscale on: the app continues and the shared pictures are added by themselves, none missing.
+- [ ] Share a photo taken as HEIC or in the camera's highest quality: it arrives and gets a thumbnail (HEIC thumbnails need the mini to be a Mac, ADR 0003).
+
+iPhone and iPad only:
+
+- [ ] The card shows the two steps (Share, Add to Home Screen) in Safari, and is gone inside the installed app.
+- [ ] After installing, "who's here?" is asked once in the installed app and then remembered across restarts of the device.
+- [ ] Leave the installed app unused for a week or more, then open it: it still knows who is here. (iOS may clear the data of web apps that are not used; if it does, note it here.)
 
 ## 4. The MacBook: replica
 

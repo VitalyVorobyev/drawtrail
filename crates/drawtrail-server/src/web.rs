@@ -1,6 +1,12 @@
 //! Serves the built web app next to the API, so a deployment is one binary and one directory.
 //!
 //! Everything outside `/api` is a file of the app or, for the app's own routes, `index.html`.
+//!
+//! The installed app (manifest, service worker) depends on two things here. Only files under
+//! `/assets/` are cached for good; everything else, `sw.js`, `manifest.webmanifest` and
+//! `index.html` included, is `no-cache`, so a new build is noticed at the next look. And a share
+//! from another app that reaches the server (see [`SHARE_TARGET_PATH`]) is turned into a way back
+//! into the app instead of an error page.
 
 use std::path::{Path, PathBuf};
 
@@ -9,10 +15,11 @@ use axum::{
     extract::Request,
     http::{
         HeaderValue, Method, StatusCode,
-        header::{CACHE_CONTROL, X_CONTENT_TYPE_OPTIONS},
+        header::{CACHE_CONTROL, LOCATION, X_CONTENT_TYPE_OPTIONS},
     },
     response::{IntoResponse, Response},
 };
+use futures_util::StreamExt;
 use tower::ServiceExt;
 
 use crate::error::ApiError;
@@ -20,6 +27,15 @@ use tower_http::services::{ServeDir, ServeFile};
 
 /// Vite puts files with a content hash in their name here; they never change.
 const HASHED_ASSETS_PREFIX: &str = "/assets/";
+
+/// Where the installed app receives pictures shared from another app: the `share_target` of
+/// `apps/web/public/manifest.webmanifest`. The app's service worker answers this POST on the
+/// device and the server never sees it. It gets here only when the worker is gone (site data
+/// cleared while the app stayed installed).
+const SHARE_TARGET_PATH: &str = "/share-target";
+/// Opens the app, which says that the shared pictures did not arrive and registers its worker
+/// again, so the next share works.
+const SHARE_FAILED_LOCATION: &str = "/?shared=failed";
 
 const IMMUTABLE: HeaderValue = HeaderValue::from_static("public, max-age=31536000, immutable");
 const REVALIDATE: HeaderValue = HeaderValue::from_static("no-cache");
@@ -36,6 +52,20 @@ async fn serve(web_dir: PathBuf, request: Request) -> Response {
     let path = request.uri().path();
     if path == "/api" || path.starts_with("/api/") {
         return ApiError::not_found().into_response();
+    }
+    if request.method() == Method::POST && path == SHARE_TARGET_PATH {
+        // Read the upload to its end, keeping nothing: a browser that is cut off while sending
+        // shows an error instead of following the redirect.
+        let mut body = request.into_body().into_data_stream();
+        while body.next().await.is_some_and(|chunk| chunk.is_ok()) {}
+        return (
+            StatusCode::SEE_OTHER,
+            [
+                (LOCATION, HeaderValue::from_static(SHARE_FAILED_LOCATION)),
+                (CACHE_CONTROL, HeaderValue::from_static("no-store")),
+            ],
+        )
+            .into_response();
     }
     if !matches!(*request.method(), Method::GET | Method::HEAD) {
         return StatusCode::METHOD_NOT_ALLOWED.into_response();

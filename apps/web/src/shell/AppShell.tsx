@@ -6,6 +6,7 @@ import { t } from "../messages";
 import { paths } from "../paths";
 import { Avatar } from "../profile/Avatar";
 import { useProfile } from "../profile/ProfileContext";
+import { ShellNotices } from "../pwa/ShellNotices";
 import { useImport } from "../studio/import/ImportContext";
 import { Button, IconButton } from "../ui/Button";
 import { ReplicaBanner } from "./ReplicaBanner";
@@ -23,8 +24,9 @@ export function AppShell() {
   const readOnly = useReadOnly();
 
   return (
-    <div className="min-h-dvh">
-      <header className="sticky top-0 z-20 flex h-(--bar-height) items-center gap-1 bg-paper/92 px-3 backdrop-blur-md sm:px-4">
+    // The page reaches under notches (`viewport-fit=cover`); the frame keeps clear of them.
+    <div className="min-h-dvh pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]">
+      <header className="sticky top-0 z-20 box-content flex h-(--bar-height) items-center gap-1 bg-paper/92 px-3 pt-[env(safe-area-inset-top)] backdrop-blur-md sm:px-4">
         <Link to={paths.studio} className="rounded-control px-1 font-display text-title font-extrabold tracking-tight">
           {t("app.name")}
         </Link>
@@ -64,6 +66,7 @@ export function AppShell() {
       </header>
 
       <ReplicaBanner />
+      <ShellNotices />
 
       <main>
         <Outlet />

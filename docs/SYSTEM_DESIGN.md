@@ -67,7 +67,7 @@ Failure handling:
 
 ## Capture and correction
 
-- **Capture** uses the browser's file input with the camera hint. It gives the full-resolution photo and works without a secure context.
+- **Capture** uses the browser's file input with the camera hint. It gives the full-resolution photo and works without a secure context. The installed app's "Photograph" shortcut opens on one button for it (a page cannot open the camera without a tap), and the screen is kept on during a capture session where the browser can (ADR 0013).
 - **Correction editor** runs in the browser on the preview: four draggable corners plus quarter-turn rotation, built on the `@vitavision/stage2d` stage.
 - **The warp runs on the server** from the original, using the stored recipe. The browser never produces the pixels that get kept.
 - Automatic corner detection is a suggestion that pre-places the corners (M1, after the manual editor works).
@@ -90,6 +90,7 @@ Failure handling:
 - Styling is Tailwind CSS 4 over semantic tokens in `src/styles/tokens.css`, the only file with raw colours; light and dark. Server state goes through TanStack Query; routing through react-router (ADR 0004).
 - The wall lays out justified rows from the works' known pixel sizes and keeps only the rows near the screen in the document. The viewer is a child route (`/works/:id`) drawn over the wall, so closing it returns to the same place.
 - The acting profile is chosen on a "who's here?" screen and remembered in the browser's local storage.
+- **Installable** (ADR 0013): a manifest, icons and one hand-written service worker (`src/sw/sw.ts`, built to `/sw.js`). The worker stores the files of the build and answers page loads from them; it never answers or stores `/api`. When the server does not answer, the app says so itself and retries. A new build is fetched in the background and takes over on "Reload" or the next launch. On Android, pictures shared to the app are put aside on the device by the worker and go through the ordinary import queue under the acting profile.
 
 Known gaps after M0-8, to be closed by later tickets:
 
@@ -102,7 +103,7 @@ Known gaps after M0-8, to be closed by later tickets:
 - The server listens on loopback. Tailscale Serve on the same machine gives the family's devices one private HTTPS address for it (ADR 0007). Listening on the home network directly is a setting, with costs: see [DEPLOYMENT](DEPLOYMENT.md).
 - Any device that can reach the server can use it: the network is the trust boundary.
 - A profile picker chooses who is acting. Adult profiles may set a PIN, which guards destructive actions: emptying the trash, restore, changing settings.
-- Audio recording and installing the app on a phone need HTTPS: Tailscale Serve (ADR 0007).
+- Audio recording, installing the app on a phone, its service worker and keeping the screen on need HTTPS: Tailscale Serve (ADR 0007).
 - No telemetry. Logs contain IDs and sizes, never names, titles, stories or file contents.
 - Uploaded file names are stored as metadata and never used as paths.
 

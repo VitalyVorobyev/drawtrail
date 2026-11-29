@@ -1,3 +1,4 @@
+import { NO_ANSWER, reportStatus } from "../pwa/reachability";
 import { ApiError, NETWORK_ERROR, errorFromBody } from "./errors";
 import type { operations, paths } from "./generated/schema";
 
@@ -64,8 +65,10 @@ async function send<T>(url: string, init: RequestInit): Promise<T> {
     response = await fetch(url, init);
   } catch (cause) {
     if (cause instanceof DOMException && cause.name === "AbortError") throw cause;
+    reportStatus(NO_ANSWER);
     throw new ApiError(0, NETWORK_ERROR);
   }
+  reportStatus(response.status);
   let body: unknown = null;
   try {
     body = await response.json();
