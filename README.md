@@ -10,7 +10,7 @@ The first and only customer is the developer's own family. Working name; not leg
 
 ## Status
 
-Workspace and toolchain skeleton only. No features yet. Next: milestone M0 in [docs/BACKLOG.md](docs/BACKLOG.md).
+Milestone M0 in progress. The server core works: library directory and database, content-addressed media store, thumbnails and previews, and the JSON API. The web app is still a placeholder. Next: the rest of M0 in [docs/BACKLOG.md](docs/BACKLOG.md).
 
 ## Documents
 
@@ -30,6 +30,7 @@ Workspace and toolchain skeleton only. No features yet. Next: milestone M0 in [d
 ```
 apps/web                  React web app
 crates/drawtrail-server   Rust server: API, media store, serves the web app
+tools/api-types           isolated toolchain that generates TypeScript types from the API (ADR 0006)
 docs/                     product, design, decisions, backlog
 ```
 
@@ -46,19 +47,49 @@ bun install
 
 | Task | Command |
 |---|---|
-| Run the server (port 4780) | `cargo run -p drawtrail-server` |
+| Run the server (port 4780, library in `./library`) | `cargo run -p drawtrail-server` |
 | Run the web app with hot reload (proxies `/api` to the server) | `bun run dev` |
 | All web checks: lint, format, types, tests, build | `bun run check` |
 | Individual web checks | `bun run lint` · `bun run format:check` · `bun run typecheck` · `bun run test` · `bun run build` |
 | Apply formatting | `bun run format` · `cargo fmt` |
 | All server checks | `cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test` |
+| Print the OpenAPI document | `cargo run -p drawtrail-server -- openapi` |
+| Regenerate the committed API contract (`apps/web/src/api/generated/`) after changing API types | `bun run api:generate` |
 
 Health check: `curl http://127.0.0.1:4780/api/health`.
+
+On first start the server creates the library directory (`drawtrail.sqlite`, `originals/`, `derived/`, `staging/`) and one default profile. Try it with any image:
+
+```bash
+artist=$(curl -s http://127.0.0.1:4780/api/profiles | sed -E 's/.*"id":"([^"]+)".*/\1/')
+curl -F "artist_id=$artist" -F "file=@picture.png" http://127.0.0.1:4780/api/artworks
+curl http://127.0.0.1:4780/api/artworks
+```
+
+### API
+
+All under `/api`. Errors are `{ "code": "...", "field": "..." }`. The full contract is [apps/web/src/api/generated/openapi.json](apps/web/src/api/generated/openapi.json).
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /health` | Liveness and version |
+| `GET /library` | Library ID, name and role |
+| `GET /profiles` · `POST /profiles` | List and add profiles |
+| `GET /artworks?cursor=&limit=&artist=` | Works, newest import first, without the trash; each with cover hash, pixel size and thumbnail URL |
+| `GET /artworks/{id}` | One work with its pages and assets |
+| `POST /artworks` | Multipart `file` + `artist_id` (+ `origin`): a new one-page work. Up to 512 MB, streamed to disk |
+| `GET /media/{sha256}/original` | The imported bytes, with range support |
+| `GET /media/{sha256}/thumb` · `/preview` | JPEG derivatives (about 400 px and 2000 px), made on demand |
+
+The acting profile is the `X-Drawtrail-Profile` request header (a profile ID); without it the first profile acts.
+
+HEIC thumbnails and previews need macOS (the server uses `/usr/bin/sips`); elsewhere HEIC files are stored and served but have no derivatives. See ADR 0003.
 
 Settings (environment variables):
 
 | Variable | Default | Meaning |
 |---|---|---|
+| `DRAWTRAIL_LIBRARY` | `./library` | Library directory: database and media. Created if missing. The default is git-ignored; keep a real library outside the repository |
 | `DRAWTRAIL_ADDR` | `127.0.0.1:4780` | Address the server listens on |
 | `DRAWTRAIL_SERVER` | `http://127.0.0.1:4780` | Where the dev web server proxies `/api` |
 
