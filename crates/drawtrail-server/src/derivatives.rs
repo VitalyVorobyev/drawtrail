@@ -18,13 +18,19 @@ use image::{
 use tokio::sync::Semaphore;
 use tokio_util::task::TaskTracker;
 
-use crate::media::{MIME_HEIC, MediaStore};
+use crate::{
+    correction::Correction,
+    media::{MIME_HEIC, MediaStore},
+};
 
 /// Bump when the way derivatives are made changes; the cache then rebuilds under new names.
 pub const RECIPE_VERSION: u32 = 1;
 
 /// Content type of every derivative.
 pub const DERIVATIVE_MIME: &str = "image/jpeg";
+
+/// Cache files of corrected images start with this, followed by the recipe key.
+const CORRECTED_PREFIX: &str = "corrected-";
 
 /// How many images are decoded at once.
 const CONCURRENCY: usize = 2;
@@ -62,6 +68,15 @@ impl Variant {
             Self::Preview => "preview",
         };
         format!("{name}-{}-v{RECIPE_VERSION}.jpg", self.long_edge())
+    }
+
+    /// Cache file name of this variant of a corrected image.
+    fn corrected_file_name(self, correction: &Correction) -> String {
+        format!(
+            "{CORRECTED_PREFIX}{}-{}",
+            correction.key(),
+            self.file_name()
+        )
     }
 }
 
@@ -131,10 +146,6 @@ impl Derivatives {
         self.jobs.reopen();
     }
 
-    fn path(&self, sha256: &str, variant: Variant) -> PathBuf {
-        self.media.derived_dir(sha256).join(variant.file_name())
-    }
-
     /// Returns the cached derivative, generating it (and its siblings) if it is missing.
     pub async fn ensure(
         &self,
@@ -142,7 +153,33 @@ impl Derivatives {
         mime: &str,
         variant: Variant,
     ) -> Result<PathBuf, DerivativeError> {
-        let path = self.path(sha256, variant);
+        self.ensure_any(sha256, mime, None, variant).await
+    }
+
+    /// The same for the image corrected by a recipe: straightened, cropped and turned.
+    pub async fn ensure_corrected(
+        &self,
+        sha256: &str,
+        mime: &str,
+        correction: &Correction,
+        variant: Variant,
+    ) -> Result<PathBuf, DerivativeError> {
+        self.ensure_any(sha256, mime, Some(correction.clone()), variant)
+            .await
+    }
+
+    async fn ensure_any(
+        &self,
+        sha256: &str,
+        mime: &str,
+        correction: Option<Correction>,
+        variant: Variant,
+    ) -> Result<PathBuf, DerivativeError> {
+        let name = match &correction {
+            Some(correction) => variant.corrected_file_name(correction),
+            None => variant.file_name(),
+        };
+        let path = self.media.derived_dir(sha256).join(name);
         if tokio::fs::try_exists(&path).await? {
             return Ok(path);
         }
@@ -152,7 +189,7 @@ impl Derivatives {
         };
         let result = {
             let _guard = lock.lock().await;
-            self.generate(sha256, mime, &path).await
+            self.generate(sha256, mime, correction, &path).await
         };
         let mut in_flight = self.in_flight.lock().expect("lock is not poisoned");
         // Two references left (the map's and this one) means nobody else is waiting.
@@ -162,7 +199,13 @@ impl Derivatives {
         result.map(|()| path)
     }
 
-    async fn generate(&self, sha256: &str, mime: &str, path: &Path) -> Result<(), DerivativeError> {
+    async fn generate(
+        &self,
+        sha256: &str,
+        mime: &str,
+        correction: Option<Correction>,
+        path: &Path,
+    ) -> Result<(), DerivativeError> {
         // Another task may have produced it while this one waited.
         if tokio::fs::try_exists(path).await? {
             return Ok(());
@@ -170,7 +213,34 @@ impl Derivatives {
         let _permit = self.permits.acquire().await.expect("semaphore is open");
         let media = Arc::clone(&self.media);
         let (sha256, mime) = (sha256.to_owned(), mime.to_owned());
-        run_blocking(move || generate_all(&media, &sha256, &mime)).await
+        run_blocking(move || generate_all(&media, &sha256, &mime, correction.as_ref())).await
+    }
+
+    /// Removes cached corrected images of an original, except those of the recipe to keep.
+    /// Best effort: the cache is rebuilt on demand, so a failure here costs only disk space.
+    pub async fn forget_corrected(&self, sha256: &str, keep: Option<&Correction>) {
+        let dir = self.media.derived_dir(sha256);
+        let keep = keep.map(|correction| format!("{CORRECTED_PREFIX}{}-", correction.key()));
+        let _ = tokio::task::spawn_blocking(move || {
+            let Ok(entries) = std::fs::read_dir(&dir) else {
+                return;
+            };
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                let stale = name.starts_with(CORRECTED_PREFIX)
+                    && keep.as_deref().is_none_or(|keep| !name.starts_with(keep));
+                if stale {
+                    let _ = std::fs::remove_file(entry.path());
+                }
+            }
+        })
+        .await;
+    }
+
+    /// Removes everything cached for an original whose file is being deleted.
+    pub async fn forget(&self, sha256: &str) {
+        let _ = tokio::fs::remove_dir_all(self.media.derived_dir(sha256)).await;
     }
 
     /// Pixel size of the original after applying its stored orientation.
@@ -284,12 +354,21 @@ const fn swaps_axes(orientation: Orientation) -> bool {
     )
 }
 
-/// Decodes once and writes every missing variant.
-fn generate_all(media: &MediaStore, sha256: &str, mime: &str) -> Result<(), DerivativeError> {
+/// Decodes once and writes every missing variant, of the image as imported or as corrected.
+fn generate_all(
+    media: &MediaStore,
+    sha256: &str,
+    mime: &str,
+    correction: Option<&Correction>,
+) -> Result<(), DerivativeError> {
     let dir = media.derived_dir(sha256);
+    let name = |variant: Variant| match correction {
+        Some(correction) => variant.corrected_file_name(correction),
+        None => variant.file_name(),
+    };
     let missing: Vec<Variant> = Variant::ALL
         .into_iter()
-        .filter(|variant| !dir.join(variant.file_name()).exists())
+        .filter(|variant| !dir.join(name(*variant)).exists())
         .collect();
     if missing.is_empty() {
         return Ok(());
@@ -301,6 +380,10 @@ fn generate_all(media: &MediaStore, sha256: &str, mime: &str) -> Result<(), Deri
     let mut image = DynamicImage::from_decoder(decoder)?;
     image.apply_orientation(orientation);
     drop(source);
+    if let Some(correction) = correction {
+        // The recipe is in pixels of the oriented original, so the warp happens at full size.
+        image = DynamicImage::ImageRgb8(correction.apply(&flatten(&image)));
+    }
 
     std::fs::create_dir_all(&dir)?;
     // Largest first: each smaller variant is scaled from the previous result.
@@ -308,7 +391,7 @@ fn generate_all(media: &MediaStore, sha256: &str, mime: &str) -> Result<(), Deri
         image = fit(image, variant.long_edge());
         let temporary = media.staging_path(".derived");
         let result = write_jpeg(&flatten(&image), &temporary, variant.quality())
-            .and_then(|()| Ok(std::fs::rename(&temporary, dir.join(variant.file_name()))?));
+            .and_then(|()| Ok(std::fs::rename(&temporary, dir.join(name(variant)))?));
         if result.is_err() {
             let _ = std::fs::remove_file(&temporary);
         }

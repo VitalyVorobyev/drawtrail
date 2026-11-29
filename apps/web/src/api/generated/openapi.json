@@ -45,6 +45,49 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "Default `imported`.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "imported",
+                "created"
+              ]
+            }
+          },
+          {
+            "name": "favorite",
+            "in": "query",
+            "description": "`true`: only favourites of the acting profile.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "tag",
+            "in": "query",
+            "description": "Only works with this tag label (case-insensitive).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Drawtrail-Profile",
+            "in": "header",
+            "description": "Acting profile ID; defaults to the first profile",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
           }
         ],
         "responses": {
@@ -79,7 +122,7 @@
       },
       "post": {
         "tags": [
-          "artworks"
+          "upload"
         ],
         "operationId": "create_artwork",
         "parameters": [
@@ -108,6 +151,7 @@
         },
         "responses": {
           "201": {
+            "description": "The new artwork. `duplicate_of` names works that already use the same bytes",
             "content": {
               "application/json": {
                 "schema": {
@@ -170,6 +214,18 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "X-Drawtrail-Profile",
+            "in": "header",
+            "description": "Acting profile ID; defaults to the first profile",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
           }
         ],
         "responses": {
@@ -178,6 +234,1140 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ArtworkDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "trash"
+        ],
+        "operationId": "trash_artwork",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Artwork ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Drawtrail-Profile",
+            "in": "header",
+            "description": "Acting profile ID; defaults to the first profile",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The artwork, now in the trash (`trashed_at` set). Nothing is deleted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtworkDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "details"
+        ],
+        "operationId": "update_artwork",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Artwork ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Drawtrail-Profile",
+            "in": "header",
+            "description": "Acting profile ID; recorded as `updated_by`",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ArtworkPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtworkDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/artworks/{id}/assets": {
+      "post": {
+        "tags": [
+          "upload"
+        ],
+        "operationId": "add_attachment",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Artwork ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Drawtrail-Profile",
+            "in": "header",
+            "description": "Acting profile ID; defaults to the first profile",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/AttachmentUpload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "The attached file",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Asset"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/artworks/{id}/comments": {
+      "get": {
+        "tags": [
+          "stories"
+        ],
+        "operationId": "list_comments",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Artwork ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Comments, oldest first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Comment"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "stories"
+        ],
+        "operationId": "add_comment",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Artwork ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Drawtrail-Profile",
+            "in": "header",
+            "description": "Acting profile ID; recorded as the author",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewComment"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Comment"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/artworks/{id}/favorite": {
+      "put": {
+        "tags": [
+          "favorites"
+        ],
+        "operationId": "add_favorite",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Artwork ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Drawtrail-Profile",
+            "in": "header",
+            "description": "Acting profile ID: whose favourite it becomes",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The artwork is a favourite of the acting profile"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "favorites"
+        ],
+        "operationId": "remove_favorite",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Artwork ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Drawtrail-Profile",
+            "in": "header",
+            "description": "Acting profile ID: whose favourite it stops being",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The artwork is not a favourite of the acting profile"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/artworks/{id}/pages": {
+      "post": {
+        "tags": [
+          "upload"
+        ],
+        "operationId": "add_page",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Artwork ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Drawtrail-Profile",
+            "in": "header",
+            "description": "Acting profile ID; defaults to the first profile",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/PageUpload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "The artwork with the new page at the end",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtworkDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/artworks/{id}/pages/order": {
+      "put": {
+        "tags": [
+          "pages"
+        ],
+        "operationId": "reorder_pages",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Artwork ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Drawtrail-Profile",
+            "in": "header",
+            "description": "Acting profile ID; defaults to the first profile",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PageOrder"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtworkDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/artworks/{id}/restore": {
+      "post": {
+        "tags": [
+          "trash"
+        ],
+        "operationId": "restore_artwork",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Artwork ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Drawtrail-Profile",
+            "in": "header",
+            "description": "Acting profile ID; defaults to the first profile",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The artwork, out of the trash",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtworkDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/artworks/{id}/story": {
+      "put": {
+        "tags": [
+          "stories"
+        ],
+        "operationId": "put_story",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Artwork ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Drawtrail-Profile",
+            "in": "header",
+            "description": "Acting profile ID; recorded as the author of this version",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StoryInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The story. If it existed and changed, the previous version is kept as a revision",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Story"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/artworks/{id}/story/revisions": {
+      "get": {
+        "tags": [
+          "stories"
+        ],
+        "operationId": "list_story_revisions",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Artwork ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Earlier versions of the story, oldest first; empty when it was never edited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/StoryRevision"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/artworks/{id}/tags": {
+      "put": {
+        "tags": [
+          "tags"
+        ],
+        "operationId": "set_artwork_tags",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Artwork ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Drawtrail-Profile",
+            "in": "header",
+            "description": "Acting profile ID; recorded as the source of added tags",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TagLabels"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtworkDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/assets/{id}": {
+      "delete": {
+        "tags": [
+          "upload"
+        ],
+        "operationId": "delete_attachment",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "ID of an asset attached to an artwork (not a page image)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Drawtrail-Profile",
+            "in": "header",
+            "description": "Acting profile ID; defaults to the first profile",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The artwork without the attachment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtworkDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`asset_in_use`: a story or one of its earlier versions plays it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/comments/{id}": {
+      "delete": {
+        "tags": [
+          "stories"
+        ],
+        "operationId": "delete_comment",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Comment ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Drawtrail-Profile",
+            "in": "header",
+            "description": "Acting profile ID; must be the comment's author",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "403": {
+            "description": "`not_author`: only the author deletes a comment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }
@@ -467,6 +1657,483 @@
         }
       }
     },
+    "/api/pages/{id}": {
+      "delete": {
+        "tags": [
+          "pages"
+        ],
+        "operationId": "delete_page",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Page ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Drawtrail-Profile",
+            "in": "header",
+            "description": "Acting profile ID; defaults to the first profile",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The artwork without the page",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtworkDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`last_page`: an artwork keeps at least one page; delete the artwork instead",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "pages"
+        ],
+        "operationId": "update_page",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Page ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Drawtrail-Profile",
+            "in": "header",
+            "description": "Acting profile ID; defaults to the first profile",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PagePatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The artwork the page belongs to",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtworkDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/pages/{id}/correction": {
+      "put": {
+        "tags": [
+          "pages"
+        ],
+        "operationId": "put_correction",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Page ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Drawtrail-Profile",
+            "in": "header",
+            "description": "Acting profile ID; defaults to the first profile",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CorrectionInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The artwork; the page's and cover's URLs and size now show the corrected image",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtworkDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`undecodable_image`: the page image has no known pixel size",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "pages"
+        ],
+        "operationId": "delete_correction",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Page ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Drawtrail-Profile",
+            "in": "header",
+            "description": "Acting profile ID; defaults to the first profile",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The artwork; the page shows the image as imported again",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtworkDetail"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/pages/{id}/preview": {
+      "get": {
+        "tags": [
+          "pages"
+        ],
+        "operationId": "get_page_preview",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Page ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "c",
+            "in": "query",
+            "description": "Key of the recipe the URL was made for, as given in `thumbnail_url` and `preview_url`.\nWhen it names the page's current recipe the response may be cached forever.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Preview of the page as shown: corrected when it has a recipe",
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileBytes"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/pages/{id}/thumb": {
+      "get": {
+        "tags": [
+          "pages"
+        ],
+        "operationId": "get_page_thumb",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Page ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "c",
+            "in": "query",
+            "description": "Key of the recipe the URL was made for, as given in `thumbnail_url` and `preview_url`.\nWhen it names the page's current recipe the response may be cached forever.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Thumbnail of the page as shown: corrected when it has a recipe",
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileBytes"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/profiles": {
       "get": {
         "tags": [
@@ -556,6 +2223,424 @@
           }
         }
       }
+    },
+    "/api/profiles/{id}": {
+      "patch": {
+        "tags": [
+          "profiles"
+        ],
+        "operationId": "update_profile",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Profile ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProfilePatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Profile"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`last_adult`: one adult profile must remain",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/profiles/{id}/pin": {
+      "put": {
+        "tags": [
+          "profiles"
+        ],
+        "operationId": "set_pin",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Profile ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PinChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The profile; `has_pin` tells the outcome",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Profile"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`pin_required` or `pin_incorrect`: the PIN in force must be given to change or remove it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`adult_required`: only adult profiles have a PIN",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/profiles/{id}/verify-pin": {
+      "post": {
+        "tags": [
+          "profiles"
+        ],
+        "operationId": "verify_pin",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Profile ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PinAttempt"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Whether the PIN is right",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PinVerdict"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`pin_not_set`: the profile has no PIN",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/tags": {
+      "get": {
+        "tags": [
+          "tags"
+        ],
+        "operationId": "list_tags",
+        "responses": {
+          "200": {
+            "description": "All tags, by label",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/TagCount"
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/trash": {
+      "get": {
+        "tags": [
+          "trash"
+        ],
+        "operationId": "list_trash",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "`next_cursor` of the previous page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size, 1 to 200. Default 60.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "X-Drawtrail-Profile",
+            "in": "header",
+            "description": "Acting profile ID; defaults to the first profile",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Artworks in the trash, newest import first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtworkList"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/trash/empty": {
+      "post": {
+        "tags": [
+          "trash"
+        ],
+        "operationId": "empty_trash",
+        "parameters": [
+          {
+            "name": "X-Drawtrail-Profile",
+            "in": "header",
+            "description": "Acting profile ID; must be an adult",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmptyTrash"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrashEmptied"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`adult_required`, `pin_required` or `pin_incorrect`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -577,9 +2662,15 @@
           "trashed_at",
           "created_by",
           "created_at",
+          "updated_by",
           "updated_at",
+          "is_favorite",
+          "tags",
+          "story",
+          "comments",
           "pages",
-          "assets"
+          "assets",
+          "duplicate_of"
         ],
         "properties": {
           "artist_id": {
@@ -591,6 +2682,13 @@
               "$ref": "#/components/schemas/Asset"
             },
             "description": "Assets attached to the artwork as a whole rather than to a page."
+          },
+          "comments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Comment"
+            },
+            "description": "Remarks by any profile, oldest first."
           },
           "cover_page_id": {
             "type": [
@@ -607,8 +2705,19 @@
           "created_date": {
             "$ref": "#/components/schemas/PartialDate"
           },
+          "duplicate_of": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Other artworks (outside the trash) that share a file with this one."
+          },
           "id": {
             "type": "string"
+          },
+          "is_favorite": {
+            "type": "boolean",
+            "description": "Whether the acting profile marked it as a favourite."
           },
           "medium": {
             "type": [
@@ -650,6 +2759,23 @@
           "state": {
             "$ref": "#/components/schemas/ArtworkState"
           },
+          "story": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Story",
+                "description": "The artist's own words. Never mixed with comments."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ArtworkTag"
+            }
+          },
           "title": {
             "type": [
               "string",
@@ -664,6 +2790,13 @@
           },
           "updated_at": {
             "type": "string"
+          },
+          "updated_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who last changed the artwork or its pages; null until someone does."
           }
         }
       },
@@ -685,7 +2818,91 @@
               "string",
               "null"
             ],
-            "description": "Pass as `cursor` to get the next page; null on the last page."
+            "description": "Pass as `cursor` (with the same `sort` and filters) to get the next page; null on the\nlast page."
+          }
+        }
+      },
+      "ArtworkPatch": {
+        "type": "object",
+        "description": "Fields to change; absent fields stay as they are. Nullable fields are cleared with null.",
+        "properties": {
+          "artist_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cover_page_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A page of this artwork; null lets the first page be the cover."
+          },
+          "created_date": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DateInput"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "medium": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "origin": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Origin"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "physical_height_mm": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "physical_location": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where the paper original is kept."
+          },
+          "physical_width_mm": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "state": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ArtworkState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -707,7 +2924,9 @@
           "created_date",
           "page_count",
           "cover",
-          "created_at"
+          "is_favorite",
+          "created_at",
+          "trashed_at"
         ],
         "properties": {
           "artist_id": {
@@ -733,6 +2952,10 @@
           "id": {
             "type": "string"
           },
+          "is_favorite": {
+            "type": "boolean",
+            "description": "Whether the acting profile marked it as a favourite."
+          },
           "origin": {
             "$ref": "#/components/schemas/Origin"
           },
@@ -745,6 +2968,50 @@
             "$ref": "#/components/schemas/ArtworkState"
           },
           "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "trashed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Set while the artwork is in the trash."
+          }
+        }
+      },
+      "ArtworkTag": {
+        "type": "object",
+        "description": "A tag on an artwork.",
+        "required": [
+          "id",
+          "label",
+          "source",
+          "source_profile_id",
+          "confirmed",
+          "created_at"
+        ],
+        "properties": {
+          "confirmed": {
+            "type": "boolean",
+            "description": "False for a suggestion nobody has accepted yet."
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "description": "Tag ID."
+          },
+          "label": {
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/TagSource"
+          },
+          "source_profile_id": {
             "type": [
               "string",
               "null"
@@ -797,9 +3064,17 @@
           "imported_at",
           "original_url",
           "thumbnail_url",
-          "preview_url"
+          "preview_url",
+          "duplicate_of"
         ],
         "properties": {
+          "duplicate_of": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Other artworks (outside the trash) that use the same bytes. Flagged for review; never merged."
+          },
           "height": {
             "type": [
               "integer",
@@ -828,7 +3103,8 @@
             "description": "As uploaded. Metadata only."
           },
           "original_url": {
-            "type": "string"
+            "type": "string",
+            "description": "The imported bytes, untouched."
           },
           "preview_url": {
             "type": [
@@ -852,7 +3128,7 @@
               "string",
               "null"
             ],
-            "description": "Present for image roles."
+            "description": "Present for image roles. Always the image as imported, never the corrected one."
           },
           "width": {
             "type": [
@@ -860,6 +3136,127 @@
               "null"
             ],
             "format": "int32",
+            "description": "Pixel size of the imported image after orientation, before any correction.",
+            "minimum": 0
+          }
+        }
+      },
+      "AttachmentRole": {
+        "type": "string",
+        "description": "Roles of files attached to an artwork as a whole. None of them is a page image.",
+        "enum": [
+          "native_source",
+          "timelapse",
+          "audio"
+        ]
+      },
+      "AttachmentUpload": {
+        "type": "object",
+        "description": "Multipart form of `POST /api/artworks/{id}/assets`.",
+        "required": [
+          "role",
+          "file"
+        ],
+        "properties": {
+          "file": {
+            "type": "string",
+            "format": "binary",
+            "description": "One file. `audio` must be a sound recording, `timelapse` a video or an image;\n`native_source` is kept as opaque bytes."
+          },
+          "role": {
+            "$ref": "#/components/schemas/AttachmentRole"
+          }
+        }
+      },
+      "Comment": {
+        "type": "object",
+        "description": "A remark on an artwork by any profile. Never the artist's voice.",
+        "required": [
+          "id",
+          "artwork_id",
+          "author_id",
+          "text",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "artwork_id": {
+            "type": "string"
+          },
+          "author_id": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string"
+          }
+        }
+      },
+      "Correction": {
+        "type": "object",
+        "description": "A stored correction recipe.",
+        "required": [
+          "corners",
+          "quarter_turns",
+          "version"
+        ],
+        "properties": {
+          "corners": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              }
+            },
+            "description": "The sheet's corners as `[x, y]` in original pixels after EXIF orientation, in the order\ntop-left, top-right, bottom-right, bottom-left of the straightened picture."
+          },
+          "quarter_turns": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Clockwise quarter turns applied after straightening: 0 to 3.",
+            "minimum": 0
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Recipe version, set by the server.",
+            "minimum": 0
+          }
+        }
+      },
+      "CorrectionInput": {
+        "type": "object",
+        "description": "A correction recipe as sent by the editor.",
+        "required": [
+          "corners",
+          "quarter_turns"
+        ],
+        "properties": {
+          "corners": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              }
+            },
+            "description": "The sheet's corners as `[x, y]` in pixels of the imported image after orientation\n(the asset's `width` and `height`), in the order top-left, top-right, bottom-right,\nbottom-left of the straightened picture. They must outline a convex shape."
+          },
+          "quarter_turns": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Clockwise quarter turns applied after straightening: 0 to 3.",
             "minimum": 0
           }
         }
@@ -868,6 +3265,7 @@
         "type": "object",
         "description": "The image that represents an artwork in a grid. Dimensions allow layout before loading.",
         "required": [
+          "page_id",
           "sha256",
           "width",
           "height",
@@ -883,14 +3281,20 @@
             "format": "int32",
             "minimum": 0
           },
+          "page_id": {
+            "type": "string",
+            "description": "The page the cover shows."
+          },
           "preview_url": {
             "type": "string"
           },
           "sha256": {
-            "type": "string"
+            "type": "string",
+            "description": "Hash of the imported file."
           },
           "thumbnail_url": {
-            "type": "string"
+            "type": "string",
+            "description": "Corrected when the page has a recipe. Changes whenever the recipe changes."
           },
           "width": {
             "type": [
@@ -898,8 +3302,27 @@
               "null"
             ],
             "format": "int32",
-            "description": "Pixel size of the original after orientation; null when it could not be read.",
+            "description": "Pixel size of the picture the URLs show: the corrected one when the page has a\ncorrection recipe, else the original after orientation. Null when it could not be read.",
             "minimum": 0
+          }
+        }
+      },
+      "DateInput": {
+        "type": "object",
+        "description": "A creation date as entered: `value` shaped by `precision`, or null with `unknown`.",
+        "required": [
+          "precision"
+        ],
+        "properties": {
+          "precision": {
+            "$ref": "#/components/schemas/DatePrecision"
+          },
+          "value": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`YYYY`, `YYYY-MM` or `YYYY-MM-DD` according to `precision`; null or absent when unknown."
           }
         }
       },
@@ -911,6 +3334,18 @@
           "year",
           "unknown"
         ]
+      },
+      "EmptyTrash": {
+        "type": "object",
+        "properties": {
+          "pin": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The acting profile's PIN. Required when that profile has one."
+          }
+        }
       },
       "ErrorBody": {
         "type": "object",
@@ -989,6 +3424,17 @@
           "audio"
         ]
       },
+      "NewComment": {
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "properties": {
+          "text": {
+            "type": "string"
+          }
+        }
+      },
       "NewProfile": {
         "type": "object",
         "required": [
@@ -1027,6 +3473,10 @@
           "position",
           "label",
           "correction",
+          "width",
+          "height",
+          "thumbnail_url",
+          "preview_url",
           "assets"
         ],
         "properties": {
@@ -1037,11 +3487,23 @@
             }
           },
           "correction": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Correction",
+                "description": "Correction recipe; null when none is set."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "height": {
             "type": [
-              "object",
+              "integer",
               "null"
             ],
-            "description": "Correction recipe (corners, quarter turns, version); null when none is set."
+            "format": "int32",
+            "minimum": 0
           },
           "id": {
             "type": "string"
@@ -1056,6 +3518,76 @@
             "type": "integer",
             "format": "int32",
             "minimum": 0
+          },
+          "preview_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "thumbnail_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The page as shown: corrected when a recipe is set. The URL changes with the recipe."
+          },
+          "width": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Pixel size of the page as shown: corrected when a recipe is set.",
+            "minimum": 0
+          }
+        }
+      },
+      "PageOrder": {
+        "type": "object",
+        "required": [
+          "page_ids"
+        ],
+        "properties": {
+          "page_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Every page of the artwork exactly once, in the new order."
+          }
+        }
+      },
+      "PagePatch": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Null clears the label."
+          }
+        }
+      },
+      "PageUpload": {
+        "type": "object",
+        "description": "Multipart form of `POST /api/artworks/{id}/pages`.",
+        "required": [
+          "file"
+        ],
+        "properties": {
+          "file": {
+            "type": "string",
+            "format": "binary",
+            "description": "One image file."
+          },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional label of the new page."
           }
         }
       },
@@ -1078,6 +3610,47 @@
           }
         }
       },
+      "PinAttempt": {
+        "type": "object",
+        "required": [
+          "pin"
+        ],
+        "properties": {
+          "pin": {
+            "type": "string"
+          }
+        }
+      },
+      "PinChange": {
+        "type": "object",
+        "properties": {
+          "current_pin": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The PIN in force. Required when the profile has one."
+          },
+          "pin": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The new PIN, 4 to 8 digits; null removes the PIN."
+          }
+        }
+      },
+      "PinVerdict": {
+        "type": "object",
+        "required": [
+          "valid"
+        ],
+        "properties": {
+          "valid": {
+            "type": "boolean"
+          }
+        }
+      },
       "Profile": {
         "type": "object",
         "description": "A person who uses the app and may author works.",
@@ -1086,6 +3659,7 @@
           "display_name",
           "kind",
           "birth_date",
+          "has_pin",
           "created_at"
         ],
         "properties": {
@@ -1102,6 +3676,10 @@
           "display_name": {
             "type": "string"
           },
+          "has_pin": {
+            "type": "boolean",
+            "description": "Whether a PIN is set. The PIN itself is never returned."
+          },
           "id": {
             "type": "string"
           },
@@ -1116,6 +3694,217 @@
           "child",
           "adult"
         ]
+      },
+      "ProfilePatch": {
+        "type": "object",
+        "description": "Fields to change; absent fields stay as they are.",
+        "properties": {
+          "birth_date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`YYYY-MM-DD`; null clears it."
+          },
+          "display_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProfileKind",
+                "description": "Changing an adult to a child removes the PIN."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "Story": {
+        "type": "object",
+        "description": "The artist's own words about an artwork: text, a recording, or both.",
+        "required": [
+          "id",
+          "artwork_id",
+          "author_id",
+          "text",
+          "audio",
+          "revision",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "artwork_id": {
+            "type": "string"
+          },
+          "audio": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Asset",
+                "description": "The recording; play it from `original_url`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "author_id": {
+            "type": "string",
+            "description": "Who wrote the current version."
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Version number of this content, starting at 1. Earlier versions are kept.",
+            "minimum": 0
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updated_at": {
+            "type": "string",
+            "description": "When the current version was written."
+          }
+        }
+      },
+      "StoryInput": {
+        "type": "object",
+        "description": "The whole story as it should be from now on. At least one of the two must be given.",
+        "properties": {
+          "audio_asset_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "An asset of this artwork with role `audio` (upload it with `POST /api/artworks/{id}/assets`)."
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "StoryRevision": {
+        "type": "object",
+        "description": "An earlier version of a story, exactly as it was.",
+        "required": [
+          "revision",
+          "author_id",
+          "text",
+          "audio",
+          "written_at"
+        ],
+        "properties": {
+          "audio": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Asset"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "author_id": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "written_at": {
+            "type": "string"
+          }
+        }
+      },
+      "TagCount": {
+        "type": "object",
+        "description": "A tag with the number of artworks (outside the trash) that carry it.",
+        "required": [
+          "id",
+          "label",
+          "artwork_count"
+        ],
+        "properties": {
+          "artwork_count": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          }
+        }
+      },
+      "TagLabels": {
+        "type": "object",
+        "required": [
+          "labels"
+        ],
+        "properties": {
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The complete set of labels the artwork should carry. Tags are created as needed;\nlabels differing only in case are the same tag."
+          }
+        }
+      },
+      "TagSource": {
+        "type": "string",
+        "description": "Who or what supplied a tag link.",
+        "enum": [
+          "profile",
+          "import",
+          "suggestion"
+        ]
+      },
+      "TrashEmptied": {
+        "type": "object",
+        "required": [
+          "artworks_deleted",
+          "files_deleted"
+        ],
+        "properties": {
+          "artworks_deleted": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "files_deleted": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Files removed from disk. Files still used by another artwork are kept.",
+            "minimum": 0
+          }
+        }
       }
     }
   }

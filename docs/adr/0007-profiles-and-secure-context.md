@@ -29,3 +29,11 @@ Alternative: a home-made certificate authority (for example mkcert) with its roo
 - The PIN is a guard against accidents, not against a determined family member.
 - Tailscale needs a free account and its coordination service. Artwork never passes through it in readable form, but this is a third-party service, which the family has agreed to.
 - Development and first use work over plain HTTP at home; audio recording and installing the app on a phone need the Tailscale address.
+
+## Outcome (M1-6, server)
+
+- A PIN is 4 to 8 digits, stored as a salted Argon2id hash (`argon2` crate, default parameters) in `profile.pin_hash`. The API returns only `has_pin`.
+- Changing or removing a PIN needs the PIN in force. There is no recovery path in the API yet; a forgotten PIN is cleared in the database by hand.
+- Emptying the trash needs an adult acting profile and, if that profile has a PIN, the PIN. A profile without a PIN is not asked for one.
+- One adult profile must always remain. A profile changed from adult to child loses its PIN.
+- No rate limit on PIN attempts: the PIN guards against accidents (see Consequences).

@@ -3,19 +3,40 @@
 use std::{path::Path, time::Duration};
 
 use sqlx::{
-    SqlitePool,
+    SqliteConnection, SqlitePool,
     migrate::Migrator,
     sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous},
 };
 use uuid::Uuid;
 
 /// Version of the library schema, stored in the `library` row.
-pub const SCHEMA_VERSION: i64 = 1;
+pub const SCHEMA_VERSION: i64 = 2;
 
 const DEFAULT_LIBRARY_NAME: &str = "DrawTrail";
 const DEFAULT_PROFILE_NAME: &str = "Family";
 
 static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
+
+// Timestamps are written by SQLite as `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`, the form the
+// column defaults use. Statements are literals (sqlx accepts no built strings), so the
+// expression is repeated where needed.
+
+/// Records that `profile` changed an artwork (or something that belongs to it) just now.
+pub async fn touch_artwork(
+    connection: &mut SqliteConnection,
+    artwork_id: &str,
+    profile: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE artwork SET updated_by = ?1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') \
+         WHERE id = ?2",
+    )
+    .bind(profile)
+    .bind(artwork_id)
+    .execute(connection)
+    .await?;
+    Ok(())
+}
 
 /// A new UUIDv7, as stored in every `id` column.
 pub fn new_id() -> String {
@@ -50,6 +71,11 @@ async fn bootstrap(pool: &SqlitePool) -> Result<(), sqlx::Error> {
         sqlx::query("INSERT INTO library (id, name, schema_version) VALUES (?1, ?2, ?3)")
             .bind(new_id())
             .bind(DEFAULT_LIBRARY_NAME)
+            .bind(SCHEMA_VERSION)
+            .execute(&mut *tx)
+            .await?;
+    } else {
+        sqlx::query("UPDATE library SET schema_version = ?1 WHERE schema_version <> ?1")
             .bind(SCHEMA_VERSION)
             .execute(&mut *tx)
             .await?;

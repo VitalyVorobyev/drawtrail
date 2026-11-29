@@ -3,6 +3,7 @@
 use std::{io, path::Path, sync::Arc};
 
 use sqlx::SqlitePool;
+use tokio::sync::RwLock;
 
 use crate::{db, derivatives::Derivatives, media::MediaStore};
 
@@ -14,6 +15,10 @@ pub struct AppState {
     pub db: SqlitePool,
     pub media: Arc<MediaStore>,
     pub derivatives: Arc<Derivatives>,
+    /// Keeps file removal apart from imports: an import holds it shared from committing its
+    /// file until its row exists; emptying the trash holds it exclusively while it decides
+    /// which files nothing refers to and removes them.
+    pub store_lock: Arc<RwLock<()>>,
 }
 
 #[derive(Debug)]
@@ -47,6 +52,7 @@ impl AppState {
             db,
             media,
             derivatives,
+            store_lock: Arc::default(),
         })
     }
 

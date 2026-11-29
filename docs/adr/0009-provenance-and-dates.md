@@ -28,3 +28,11 @@ Years later, the value of the archive depends on knowing whose words these are a
 - Provenance is a few columns per table, not an event log. Full history exists only where it matters (stories).
 - Views and filters must handle "unknown" as a normal case from the first screen.
 - Seasons ("summer 2024") are entered as a month-precision or year-precision date in M1; a richer vocabulary can be added if it proves needed.
+
+## Outcome (M1, server)
+
+- **Stories.** One story per artwork. Each save that changes it moves the previous version, with its author and time, to `story_revision`; the story's `author_id` is whoever wrote the current version. Stories are not deleted through the API.
+- **Comments** are a separate table and a separate field of the artwork; only the author deletes one.
+- **Tags** record `source` (`profile`, `import`, `suggestion`), the profile and `confirmed`. Only `profile` is written so far. A link keeps its provenance when the tag set is saved again.
+- **Artworks and pages** record `updated_by` and `updated_at`.
+- **Sorting by creation date** (`sort=created`): latest first by the earliest day the partial date allows; works with an unknown date follow as their own group, newest import first. The cursor carries the sort date and the ID, so paging is stable across the boundary.

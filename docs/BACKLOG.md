@@ -4,6 +4,8 @@ Tickets for the next milestones. Each has a goal and a "done when". Finished tic
 
 Conventions: one ticket, one concern, one pull request. A ticket that changes a decision updates or adds an ADR.
 
+A ticket marked **API done** has its server side finished and tested (endpoints in the README); what is left is the web app.
+
 ## Open questions for the family
 
 | # | Question | Blocks |
@@ -27,7 +29,7 @@ Conventions: one ticket, one concern, one pull request. A ticket that changes a 
 | M0-6 | Design tokens and app shell: DrawTrail's own colour, type and spacing tokens, light and dark; navigation for the three spaces (two of them empty states) | Shell passes an accessibility check in both themes; no hard-coded colours outside the token file |
 | M0-7 | The wall: virtualised grid of thumbnails that lays out before images load; import by drag-and-drop and file picker with per-file progress and errors | 2,000 generated works scroll smoothly on the iPad |
 | M0-8 | Detail view: full-screen zoom and pan with touch and mouse; previous / next | Pinch-zoom to original pixels on iPad and phone |
-| M0-9 | Server serves the built web app; one command builds a single binary | A fresh checkout builds and runs with the documented commands |
+| M0-9 | Server serves the built web app; one command builds a single binary. **Serving done** (`DRAWTRAIL_WEB_DIR`, SPA fallback, cache headers); left: one build command, checked on a fresh checkout with the real web app | A fresh checkout builds and runs with the documented commands |
 | M0-10 | End-to-end test: import, restart, verify | Runs in CI with a generated fixture |
 | M0-11 | Derivatives in sRGB: convert embedded colour profiles (for example Display P3 phone photos) when generating thumbnails and previews | A generated wide-gamut fixture yields a derivative with the expected sRGB colours; recipe version bumped |
 
@@ -36,15 +38,15 @@ Conventions: one ticket, one concern, one pull request. A ticket that changes a 
 | ID | Goal | Done when |
 |---|---|---|
 | M1-1 | Capture flow on the phone: camera, review, save; artist preselected | Photograph to saved in under ten seconds, no typing |
-| M1-2 | Correction editor: four corners and quarter-turn rotation, stored as a recipe; server-side warp | Recipe can be changed and reset; the original file is byte-identical afterwards |
+| M1-2 | Correction editor: four corners and quarter-turn rotation, stored as a recipe; server-side warp. **API done**; left: the editor | Recipe can be changed and reset; the original file is byte-identical afterwards |
 | M1-3 | Batch import: many files or a folder, resumable, duplicates flagged by hash, photo dates offered as suggestions | Interrupting and re-running creates no duplicates and loses nothing |
-| M1-4 | Multi-page works and attachments: add, reorder, remove pages; attach project file and time-lapse | A ten-page sketchbook and a digital work with its project file both round-trip through export |
-| M1-5 | Details: title, approximate date with precision, medium, state, where the paper is kept | "Summer 2024", "2023" and "unknown" can each be entered and sort sensibly |
-| M1-6 | Profiles: picker, add and edit, optional PIN for adults | Favourites and authorship follow the chosen profile |
-| M1-7 | Favourites and tags, with filters on the wall | Each profile sees its own favourites |
-| M1-8 | Stories as text, and parent comments, shown separately | Editing a story keeps the previous version |
-| M1-9 | Stories as audio: record, play, replace | Works on the phone and the iPad (depends on M1-S1) |
-| M1-10 | Trash: delete, undo, empty (adult only), file clean-up | A file shared by two works survives deleting one of them |
+| M1-4 | Multi-page works and attachments: add, reorder, remove pages; attach project file and time-lapse. **API done**; left: the UI, and the export round-trip (with M1-11) | A ten-page sketchbook and a digital work with its project file both round-trip through export |
+| M1-5 | Details: title, approximate date with precision, medium, state, where the paper is kept. **API done** (with `sort=created`); left: the form | "Summer 2024", "2023" and "unknown" can each be entered and sort sensibly |
+| M1-6 | Profiles: picker, add and edit, optional PIN for adults. **API done**; left: picker and settings UI | Favourites and authorship follow the chosen profile |
+| M1-7 | Favourites and tags, with filters on the wall. **API done**; left: the UI | Each profile sees its own favourites |
+| M1-8 | Stories as text, and parent comments, shown separately. **API done**; left: the UI | Editing a story keeps the previous version |
+| M1-9 | Stories as audio: record, play, replace. **API done** (upload, typed playback with ranges); left: recording and playback UI | Works on the phone and the iPad (depends on M1-S1) |
+| M1-10 | Trash: delete, undo, empty (adult only), file clean-up. **API done**; left: the UI | A file shared by two works survives deleting one of them |
 | M1-11 | Export and restore, with verification and safe handling of bad archives | Round-trip test passes; corrupted, truncated and path-escaping archives are rejected with a clear report |
 | M1-12 | Home-network access: bind address setting, secure context per ADR 0007 | Phone, iPad and Mac all reach it by one stable address |
 | M1-13 | Run as a service on the Mac mini; integrity-check command | Survives a reboot; the check reports orphans and missing files |

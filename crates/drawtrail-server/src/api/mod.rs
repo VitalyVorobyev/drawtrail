@@ -1,18 +1,28 @@
 //! JSON API under `/api`. The Rust types here are the contract (ADR 0006).
 
 pub mod artworks;
+pub mod details;
+pub mod favorites;
 pub mod health;
 pub mod library;
 pub mod media;
+pub mod pages;
 pub mod profiles;
+pub mod stories;
+pub mod tags;
+pub mod trash;
+pub mod upload;
 
 use axum::{
-    Router,
-    extract::{DefaultBodyLimit, FromRequestParts},
-    http::request::Parts,
-    routing::get,
+    Json, Router,
+    extract::{DefaultBodyLimit, FromRequestParts, rejection::JsonRejection},
+    http::{StatusCode, request::Parts},
+    routing::{delete, get, patch, post, put},
 };
+use serde::{Deserialize, Deserializer};
+use sqlx::SqlitePool;
 use utoipa::OpenApi;
+use uuid::Uuid;
 
 use crate::{db, error::ApiError, state::AppState};
 
@@ -22,8 +32,9 @@ pub const MAX_UPLOAD_BYTES: usize = 512 * 1024 * 1024;
 /// Header naming the acting profile. Not a security mechanism (see SYSTEM_DESIGN).
 pub const PROFILE_HEADER: &str = "x-drawtrail-profile";
 
-/// Builds the application router.
+/// Builds the API router. The web app is added by [`crate::web::with_web_app`].
 pub fn app(state: AppState) -> Router {
+    let uploads = DefaultBodyLimit::max(MAX_UPLOAD_BYTES);
     let api = Router::new()
         .route("/health", get(health::health))
         .route("/library", get(library::get_library))
@@ -31,13 +42,60 @@ pub fn app(state: AppState) -> Router {
             "/profiles",
             get(profiles::list_profiles).post(profiles::create_profile),
         )
+        .route("/profiles/{id}", patch(profiles::update_profile))
+        .route("/profiles/{id}/pin", put(profiles::set_pin))
+        .route("/profiles/{id}/verify-pin", post(profiles::verify_pin))
         .route(
             "/artworks",
             get(artworks::list_artworks)
-                .post(artworks::create_artwork)
-                .layer(DefaultBodyLimit::max(MAX_UPLOAD_BYTES)),
+                .post(upload::create_artwork)
+                .layer(uploads),
         )
-        .route("/artworks/{id}", get(artworks::get_artwork))
+        .route(
+            "/artworks/{id}",
+            get(artworks::get_artwork)
+                .patch(details::update_artwork)
+                .delete(trash::trash_artwork),
+        )
+        .route("/artworks/{id}/restore", post(trash::restore_artwork))
+        .route(
+            "/artworks/{id}/pages",
+            post(upload::add_page).layer(uploads),
+        )
+        .route("/artworks/{id}/pages/order", put(pages::reorder_pages))
+        .route(
+            "/artworks/{id}/assets",
+            post(upload::add_attachment).layer(uploads),
+        )
+        .route(
+            "/artworks/{id}/favorite",
+            put(favorites::add_favorite).delete(favorites::remove_favorite),
+        )
+        .route("/artworks/{id}/tags", put(tags::set_artwork_tags))
+        .route("/artworks/{id}/story", put(stories::put_story))
+        .route(
+            "/artworks/{id}/story/revisions",
+            get(stories::list_story_revisions),
+        )
+        .route(
+            "/artworks/{id}/comments",
+            get(stories::list_comments).post(stories::add_comment),
+        )
+        .route("/comments/{id}", delete(stories::delete_comment))
+        .route(
+            "/pages/{id}",
+            patch(pages::update_page).delete(pages::delete_page),
+        )
+        .route(
+            "/pages/{id}/correction",
+            put(pages::put_correction).delete(pages::delete_correction),
+        )
+        .route("/pages/{id}/thumb", get(pages::get_page_thumb))
+        .route("/pages/{id}/preview", get(pages::get_page_preview))
+        .route("/assets/{id}", delete(upload::delete_attachment))
+        .route("/tags", get(tags::list_tags))
+        .route("/trash", get(trash::list_trash))
+        .route("/trash/empty", post(trash::empty_trash))
         .route("/media/{sha256}/original", get(media::get_original))
         .route("/media/{sha256}/thumb", get(media::get_thumb))
         .route("/media/{sha256}/preview", get(media::get_preview))
@@ -56,9 +114,36 @@ pub fn app(state: AppState) -> Router {
         library::get_library,
         profiles::list_profiles,
         profiles::create_profile,
+        profiles::update_profile,
+        profiles::set_pin,
+        profiles::verify_pin,
         artworks::list_artworks,
-        artworks::create_artwork,
         artworks::get_artwork,
+        upload::create_artwork,
+        upload::add_page,
+        upload::add_attachment,
+        upload::delete_attachment,
+        details::update_artwork,
+        pages::reorder_pages,
+        pages::update_page,
+        pages::delete_page,
+        pages::put_correction,
+        pages::delete_correction,
+        pages::get_page_thumb,
+        pages::get_page_preview,
+        favorites::add_favorite,
+        favorites::remove_favorite,
+        tags::set_artwork_tags,
+        tags::list_tags,
+        stories::put_story,
+        stories::list_story_revisions,
+        stories::list_comments,
+        stories::add_comment,
+        stories::delete_comment,
+        trash::trash_artwork,
+        trash::restore_artwork,
+        trash::list_trash,
+        trash::empty_trash,
         media::get_original,
         media::get_thumb,
         media::get_preview,
@@ -91,5 +176,74 @@ impl FromRequestParts<AppState> for ActingProfile {
         } else {
             Err(ApiError::unknown_profile(PROFILE_HEADER))
         }
+    }
+}
+
+/// A UUID in the canonical form used for stored IDs, or nothing.
+pub(crate) fn parse_id(text: &str) -> Option<String> {
+    Uuid::try_parse(text).ok().map(|id| id.to_string())
+}
+
+/// A JSON request body, or `invalid_request` for the field `body`.
+pub(crate) fn json_body<T>(body: Result<Json<T>, JsonRejection>) -> Result<T, ApiError> {
+    body.map(|Json(value)| value)
+        .map_err(|_| ApiError::invalid("body"))
+}
+
+/// For fields of a PATCH body that may be set to null: tells "absent" (outer `None`) from
+/// "null" (`Some(None)`). Use with `#[serde(default, deserialize_with = "nullable")]`.
+pub(crate) fn nullable<'de, T, D>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    T: Deserialize<'de>,
+    D: Deserializer<'de>,
+{
+    Option::<T>::deserialize(deserializer).map(Some)
+}
+
+/// Trims free text; empty becomes nothing. Too long is an error for `field`.
+pub(crate) fn clean_text(
+    text: Option<&str>,
+    max_chars: usize,
+    field: &'static str,
+) -> Result<Option<String>, ApiError> {
+    let Some(text) = text.map(str::trim).filter(|text| !text.is_empty()) else {
+        return Ok(None);
+    };
+    if text.chars().count() > max_chars {
+        return Err(ApiError::invalid(field));
+    }
+    Ok(Some(text.to_owned()))
+}
+
+pub(crate) const fn conflict(code: &'static str) -> ApiError {
+    ApiError::new(StatusCode::CONFLICT, code)
+}
+
+pub(crate) const fn forbidden(code: &'static str) -> ApiError {
+    ApiError::new(StatusCode::FORBIDDEN, code)
+}
+
+/// Resolves a path parameter to an artwork that exists. `not_found` otherwise.
+pub(crate) async fn existing_artwork(
+    db: &SqlitePool,
+    id: &str,
+) -> Result<(String, bool), ApiError> {
+    let id = parse_id(id).ok_or(ApiError::not_found())?;
+    let trashed: Option<bool> =
+        sqlx::query_scalar("SELECT trashed_at IS NOT NULL FROM artwork WHERE id = ?1")
+            .bind(&id)
+            .fetch_optional(db)
+            .await?;
+    trashed
+        .map(|trashed| (id, trashed))
+        .ok_or(ApiError::not_found())
+}
+
+/// Resolves a path parameter to an artwork that can be changed: it exists and is not in the
+/// trash (`409 artwork_trashed`; restore it first).
+pub(crate) async fn live_artwork(db: &SqlitePool, id: &str) -> Result<String, ApiError> {
+    match existing_artwork(db, id).await? {
+        (id, false) => Ok(id),
+        (_, true) => Err(conflict("artwork_trashed")),
     }
 }

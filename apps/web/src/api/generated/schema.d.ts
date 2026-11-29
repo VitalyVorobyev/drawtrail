@@ -30,7 +30,183 @@ export interface paths {
         get: operations["get_artwork"];
         put?: never;
         post?: never;
+        delete: operations["trash_artwork"];
+        options?: never;
+        head?: never;
+        patch: operations["update_artwork"];
+        trace?: never;
+    };
+    "/api/artworks/{id}/assets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["add_attachment"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artworks/{id}/comments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_comments"];
+        put?: never;
+        post: operations["add_comment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artworks/{id}/favorite": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["add_favorite"];
+        post?: never;
+        delete: operations["remove_favorite"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artworks/{id}/pages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["add_page"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artworks/{id}/pages/order": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["reorder_pages"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artworks/{id}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["restore_artwork"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artworks/{id}/story": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["put_story"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artworks/{id}/story/revisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_story_revisions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artworks/{id}/tags": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["set_artwork_tags"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/assets/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["delete_attachment"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/comments/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["delete_comment"];
         options?: never;
         head?: never;
         patch?: never;
@@ -116,6 +292,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/pages/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["delete_page"];
+        options?: never;
+        head?: never;
+        patch: operations["update_page"];
+        trace?: never;
+    };
+    "/api/pages/{id}/correction": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["put_correction"];
+        post?: never;
+        delete: operations["delete_correction"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/pages/{id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_page_preview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/pages/{id}/thumb": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_page_thumb"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/profiles": {
         parameters: {
             query?: never;
@@ -132,6 +372,102 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/profiles/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["update_profile"];
+        trace?: never;
+    };
+    "/api/profiles/{id}/pin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["set_pin"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/profiles/{id}/verify-pin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["verify_pin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tags": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_tags"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/trash": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_trash"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/trash/empty": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["empty_trash"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -140,11 +476,17 @@ export interface components {
             artist_id: string;
             /** @description Assets attached to the artwork as a whole rather than to a page. */
             assets: components["schemas"]["Asset"][];
+            /** @description Remarks by any profile, oldest first. */
+            comments: components["schemas"]["Comment"][];
             cover_page_id: string | null;
             created_at: string;
             created_by: string;
             created_date: components["schemas"]["PartialDate"];
+            /** @description Other artworks (outside the trash) that share a file with this one. */
+            duplicate_of: string[];
             id: string;
+            /** @description Whether the acting profile marked it as a favourite. */
+            is_favorite: boolean;
             medium: string | null;
             origin: components["schemas"]["Origin"];
             pages: components["schemas"]["Page"][];
@@ -154,14 +496,38 @@ export interface components {
             /** Format: int32 */
             physical_width_mm: number | null;
             state: components["schemas"]["ArtworkState"];
+            story: components["schemas"]["Story"] | null;
+            tags: components["schemas"]["ArtworkTag"][];
             title: string | null;
             trashed_at: string | null;
             updated_at: string;
+            /** @description Who last changed the artwork or its pages; null until someone does. */
+            updated_by: string | null;
         };
         ArtworkList: {
             items: components["schemas"]["ArtworkSummary"][];
-            /** @description Pass as `cursor` to get the next page; null on the last page. */
+            /**
+             * @description Pass as `cursor` (with the same `sort` and filters) to get the next page; null on the
+             *     last page.
+             */
             next_cursor: string | null;
+        };
+        /** @description Fields to change; absent fields stay as they are. Nullable fields are cleared with null. */
+        ArtworkPatch: {
+            artist_id?: string | null;
+            /** @description A page of this artwork; null lets the first page be the cover. */
+            cover_page_id?: string | null;
+            created_date?: components["schemas"]["DateInput"] | null;
+            medium?: string | null;
+            origin?: components["schemas"]["Origin"] | null;
+            /** Format: int32 */
+            physical_height_mm?: number | null;
+            /** @description Where the paper original is kept. */
+            physical_location?: string | null;
+            /** Format: int32 */
+            physical_width_mm?: number | null;
+            state?: components["schemas"]["ArtworkState"] | null;
+            title?: string | null;
         };
         /** @enum {string} */
         ArtworkState: "in_progress" | "finished";
@@ -172,11 +538,26 @@ export interface components {
             created_at: string;
             created_date: components["schemas"]["PartialDate"];
             id: string;
+            /** @description Whether the acting profile marked it as a favourite. */
+            is_favorite: boolean;
             origin: components["schemas"]["Origin"];
             /** Format: int32 */
             page_count: number;
             state: components["schemas"]["ArtworkState"];
             title: string | null;
+            /** @description Set while the artwork is in the trash. */
+            trashed_at: string | null;
+        };
+        /** @description A tag on an artwork. */
+        ArtworkTag: {
+            /** @description False for a suggestion nobody has accepted yet. */
+            confirmed: boolean;
+            created_at: string;
+            /** @description Tag ID. */
+            id: string;
+            label: string;
+            source: components["schemas"]["TagSource"];
+            source_profile_id: string | null;
         };
         /** @description Multipart form of `POST /api/artworks`. */
         ArtworkUpload: {
@@ -190,6 +571,8 @@ export interface components {
             origin?: components["schemas"]["Origin"] | null;
         };
         Asset: {
+            /** @description Other artworks (outside the trash) that use the same bytes. Flagged for review; never merged. */
+            duplicate_of: string[];
             /** Format: int32 */
             height: number | null;
             id: string;
@@ -198,32 +581,107 @@ export interface components {
             mime_type: string;
             /** @description As uploaded. Metadata only. */
             original_filename: string | null;
+            /** @description The imported bytes, untouched. */
             original_url: string;
             preview_url: string | null;
             role: components["schemas"]["MediaRole"];
             sha256: string;
             /** Format: int64 */
             size_bytes: number;
-            /** @description Present for image roles. */
+            /** @description Present for image roles. Always the image as imported, never the corrected one. */
             thumbnail_url: string | null;
-            /** Format: int32 */
+            /**
+             * Format: int32
+             * @description Pixel size of the imported image after orientation, before any correction.
+             */
             width: number | null;
+        };
+        /**
+         * @description Roles of files attached to an artwork as a whole. None of them is a page image.
+         * @enum {string}
+         */
+        AttachmentRole: "native_source" | "timelapse" | "audio";
+        /** @description Multipart form of `POST /api/artworks/{id}/assets`. */
+        AttachmentUpload: {
+            /**
+             * Format: binary
+             * @description One file. `audio` must be a sound recording, `timelapse` a video or an image;
+             *     `native_source` is kept as opaque bytes.
+             */
+            file: string;
+            role: components["schemas"]["AttachmentRole"];
+        };
+        /** @description A remark on an artwork by any profile. Never the artist's voice. */
+        Comment: {
+            artwork_id: string;
+            author_id: string;
+            created_at: string;
+            id: string;
+            text: string;
+            updated_at: string;
+        };
+        /** @description A stored correction recipe. */
+        Correction: {
+            /**
+             * @description The sheet's corners as `[x, y]` in original pixels after EXIF orientation, in the order
+             *     top-left, top-right, bottom-right, bottom-left of the straightened picture.
+             */
+            corners: number[][];
+            /**
+             * Format: int32
+             * @description Clockwise quarter turns applied after straightening: 0 to 3.
+             */
+            quarter_turns: number;
+            /**
+             * Format: int32
+             * @description Recipe version, set by the server.
+             */
+            version: number;
+        };
+        /** @description A correction recipe as sent by the editor. */
+        CorrectionInput: {
+            /**
+             * @description The sheet's corners as `[x, y]` in pixels of the imported image after orientation
+             *     (the asset's `width` and `height`), in the order top-left, top-right, bottom-right,
+             *     bottom-left of the straightened picture. They must outline a convex shape.
+             */
+            corners: number[][];
+            /**
+             * Format: int32
+             * @description Clockwise quarter turns applied after straightening: 0 to 3.
+             */
+            quarter_turns: number;
         };
         /** @description The image that represents an artwork in a grid. Dimensions allow layout before loading. */
         Cover: {
             /** Format: int32 */
             height: number | null;
+            /** @description The page the cover shows. */
+            page_id: string;
             preview_url: string;
+            /** @description Hash of the imported file. */
             sha256: string;
+            /** @description Corrected when the page has a recipe. Changes whenever the recipe changes. */
             thumbnail_url: string;
             /**
              * Format: int32
-             * @description Pixel size of the original after orientation; null when it could not be read.
+             * @description Pixel size of the picture the URLs show: the corrected one when the page has a
+             *     correction recipe, else the original after orientation. Null when it could not be read.
              */
             width: number | null;
         };
+        /** @description A creation date as entered: `value` shaped by `precision`, or null with `unknown`. */
+        DateInput: {
+            precision: components["schemas"]["DatePrecision"];
+            /** @description `YYYY`, `YYYY-MM` or `YYYY-MM-DD` according to `precision`; null or absent when unknown. */
+            value?: string | null;
+        };
         /** @enum {string} */
         DatePrecision: "day" | "month" | "year" | "unknown";
+        EmptyTrash: {
+            /** @description The acting profile's PIN. Required when that profile has one. */
+            pin?: string | null;
+        };
         /** @description Error body returned by every endpoint. */
         ErrorBody: {
             /** @description Stable machine-readable code, e.g. `not_found`, `invalid_request`. */
@@ -253,6 +711,9 @@ export interface components {
         LibraryRole: "primary";
         /** @enum {string} */
         MediaRole: "original" | "render" | "native_source" | "timelapse" | "audio";
+        NewComment: {
+            text: string;
+        };
         NewProfile: {
             /** @description `YYYY-MM-DD`. */
             birth_date?: string | null;
@@ -266,12 +727,39 @@ export interface components {
         Origin: "paper" | "digital" | "mixed";
         Page: {
             assets: components["schemas"]["Asset"][];
-            /** @description Correction recipe (corners, quarter turns, version); null when none is set. */
-            correction: Record<string, never> | null;
+            correction: components["schemas"]["Correction"] | null;
+            /** Format: int32 */
+            height: number | null;
             id: string;
             label: string | null;
             /** Format: int32 */
             position: number;
+            preview_url: string | null;
+            /** @description The page as shown: corrected when a recipe is set. The URL changes with the recipe. */
+            thumbnail_url: string | null;
+            /**
+             * Format: int32
+             * @description Pixel size of the page as shown: corrected when a recipe is set.
+             */
+            width: number | null;
+        };
+        PageOrder: {
+            /** @description Every page of the artwork exactly once, in the new order. */
+            page_ids: string[];
+        };
+        PagePatch: {
+            /** @description Null clears the label. */
+            label?: string | null;
+        };
+        /** @description Multipart form of `POST /api/artworks/{id}/pages`. */
+        PageUpload: {
+            /**
+             * Format: binary
+             * @description One image file.
+             */
+            file: string;
+            /** @description Optional label of the new page. */
+            label?: string | null;
         };
         /** @description A creation date as precisely as it is known. */
         PartialDate: {
@@ -279,17 +767,98 @@ export interface components {
             /** @description `YYYY`, `YYYY-MM` or `YYYY-MM-DD` according to `precision`; null when unknown. */
             value?: string | null;
         };
+        PinAttempt: {
+            pin: string;
+        };
+        PinChange: {
+            /** @description The PIN in force. Required when the profile has one. */
+            current_pin?: string | null;
+            /** @description The new PIN, 4 to 8 digits; null removes the PIN. */
+            pin?: string | null;
+        };
+        PinVerdict: {
+            valid: boolean;
+        };
         /** @description A person who uses the app and may author works. */
         Profile: {
             /** @description `YYYY-MM-DD`. */
             birth_date: string | null;
             created_at: string;
             display_name: string;
+            /** @description Whether a PIN is set. The PIN itself is never returned. */
+            has_pin: boolean;
             id: string;
             kind: components["schemas"]["ProfileKind"];
         };
         /** @enum {string} */
         ProfileKind: "child" | "adult";
+        /** @description Fields to change; absent fields stay as they are. */
+        ProfilePatch: {
+            /** @description `YYYY-MM-DD`; null clears it. */
+            birth_date?: string | null;
+            display_name?: string | null;
+            kind?: components["schemas"]["ProfileKind"] | null;
+        };
+        /** @description The artist's own words about an artwork: text, a recording, or both. */
+        Story: {
+            artwork_id: string;
+            audio: components["schemas"]["Asset"] | null;
+            /** @description Who wrote the current version. */
+            author_id: string;
+            created_at: string;
+            id: string;
+            /**
+             * Format: int32
+             * @description Version number of this content, starting at 1. Earlier versions are kept.
+             */
+            revision: number;
+            text: string | null;
+            /** @description When the current version was written. */
+            updated_at: string;
+        };
+        /** @description The whole story as it should be from now on. At least one of the two must be given. */
+        StoryInput: {
+            /** @description An asset of this artwork with role `audio` (upload it with `POST /api/artworks/{id}/assets`). */
+            audio_asset_id?: string | null;
+            text?: string | null;
+        };
+        /** @description An earlier version of a story, exactly as it was. */
+        StoryRevision: {
+            audio: components["schemas"]["Asset"] | null;
+            author_id: string;
+            /** Format: int32 */
+            revision: number;
+            text: string | null;
+            written_at: string;
+        };
+        /** @description A tag with the number of artworks (outside the trash) that carry it. */
+        TagCount: {
+            /** Format: int32 */
+            artwork_count: number;
+            id: string;
+            label: string;
+        };
+        TagLabels: {
+            /**
+             * @description The complete set of labels the artwork should carry. Tags are created as needed;
+             *     labels differing only in case are the same tag.
+             */
+            labels: string[];
+        };
+        /**
+         * @description Who or what supplied a tag link.
+         * @enum {string}
+         */
+        TagSource: "profile" | "import" | "suggestion";
+        TrashEmptied: {
+            /** Format: int32 */
+            artworks_deleted: number;
+            /**
+             * Format: int32
+             * @description Files removed from disk. Files still used by another artwork are kept.
+             */
+            files_deleted: number;
+        };
     };
     responses: never;
     parameters: never;
@@ -308,8 +877,17 @@ export interface operations {
                 limit?: number;
                 /** @description Only works by this profile. */
                 artist?: string;
+                /** @description Default `imported`. */
+                sort?: "imported" | "created";
+                /** @description `true`: only favourites of the acting profile. */
+                favorite?: boolean;
+                /** @description Only works with this tag label (case-insensitive). */
+                tag?: string;
             };
-            header?: never;
+            header?: {
+                /** @description Acting profile ID; defaults to the first profile */
+                "X-Drawtrail-Profile"?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
@@ -357,6 +935,7 @@ export interface operations {
             };
         };
         responses: {
+            /** @description The new artwork. `duplicate_of` names works that already use the same bytes */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -402,7 +981,10 @@ export interface operations {
     get_artwork: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Acting profile ID; defaults to the first profile */
+                "X-Drawtrail-Profile"?: string | null;
+            };
             path: {
                 /** @description Artwork ID */
                 id: string;
@@ -417,6 +999,826 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ArtworkDetail"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    trash_artwork: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Acting profile ID; defaults to the first profile */
+                "X-Drawtrail-Profile"?: string | null;
+            };
+            path: {
+                /** @description Artwork ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The artwork, now in the trash (`trashed_at` set). Nothing is deleted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtworkDetail"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    update_artwork: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Acting profile ID; recorded as `updated_by` */
+                "X-Drawtrail-Profile"?: string | null;
+            };
+            path: {
+                /** @description Artwork ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArtworkPatch"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtworkDetail"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    add_attachment: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Acting profile ID; defaults to the first profile */
+                "X-Drawtrail-Profile"?: string | null;
+            };
+            path: {
+                /** @description Artwork ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["AttachmentUpload"];
+            };
+        };
+        responses: {
+            /** @description The attached file */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Asset"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_comments: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Artwork ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Comments, oldest first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Comment"][];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    add_comment: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Acting profile ID; recorded as the author */
+                "X-Drawtrail-Profile"?: string | null;
+            };
+            path: {
+                /** @description Artwork ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewComment"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Comment"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    add_favorite: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Acting profile ID: whose favourite it becomes */
+                "X-Drawtrail-Profile"?: string | null;
+            };
+            path: {
+                /** @description Artwork ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The artwork is a favourite of the acting profile */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    remove_favorite: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Acting profile ID: whose favourite it stops being */
+                "X-Drawtrail-Profile"?: string | null;
+            };
+            path: {
+                /** @description Artwork ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The artwork is not a favourite of the acting profile */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    add_page: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Acting profile ID; defaults to the first profile */
+                "X-Drawtrail-Profile"?: string | null;
+            };
+            path: {
+                /** @description Artwork ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["PageUpload"];
+            };
+        };
+        responses: {
+            /** @description The artwork with the new page at the end */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtworkDetail"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    reorder_pages: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Acting profile ID; defaults to the first profile */
+                "X-Drawtrail-Profile"?: string | null;
+            };
+            path: {
+                /** @description Artwork ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PageOrder"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtworkDetail"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    restore_artwork: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Acting profile ID; defaults to the first profile */
+                "X-Drawtrail-Profile"?: string | null;
+            };
+            path: {
+                /** @description Artwork ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The artwork, out of the trash */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtworkDetail"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    put_story: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Acting profile ID; recorded as the author of this version */
+                "X-Drawtrail-Profile"?: string | null;
+            };
+            path: {
+                /** @description Artwork ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StoryInput"];
+            };
+        };
+        responses: {
+            /** @description The story. If it existed and changed, the previous version is kept as a revision */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Story"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_story_revisions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Artwork ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Earlier versions of the story, oldest first; empty when it was never edited */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StoryRevision"][];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    set_artwork_tags: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Acting profile ID; recorded as the source of added tags */
+                "X-Drawtrail-Profile"?: string | null;
+            };
+            path: {
+                /** @description Artwork ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TagLabels"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtworkDetail"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_attachment: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Acting profile ID; defaults to the first profile */
+                "X-Drawtrail-Profile"?: string | null;
+            };
+            path: {
+                /** @description ID of an asset attached to an artwork (not a page image) */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The artwork without the attachment */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtworkDetail"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `asset_in_use`: a story or one of its earlier versions plays it */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_comment: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Acting profile ID; must be the comment's author */
+                "X-Drawtrail-Profile"?: string | null;
+            };
+            path: {
+                /** @description Comment ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `not_author`: only the author deletes a comment */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
             404: {
@@ -659,6 +2061,362 @@ export interface operations {
             };
         };
     };
+    delete_page: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Acting profile ID; defaults to the first profile */
+                "X-Drawtrail-Profile"?: string | null;
+            };
+            path: {
+                /** @description Page ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The artwork without the page */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtworkDetail"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `last_page`: an artwork keeps at least one page; delete the artwork instead */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    update_page: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Acting profile ID; defaults to the first profile */
+                "X-Drawtrail-Profile"?: string | null;
+            };
+            path: {
+                /** @description Page ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PagePatch"];
+            };
+        };
+        responses: {
+            /** @description The artwork the page belongs to */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtworkDetail"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    put_correction: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Acting profile ID; defaults to the first profile */
+                "X-Drawtrail-Profile"?: string | null;
+            };
+            path: {
+                /** @description Page ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CorrectionInput"];
+            };
+        };
+        responses: {
+            /** @description The artwork; the page's and cover's URLs and size now show the corrected image */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtworkDetail"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `undecodable_image`: the page image has no known pixel size */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_correction: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Acting profile ID; defaults to the first profile */
+                "X-Drawtrail-Profile"?: string | null;
+            };
+            path: {
+                /** @description Page ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The artwork; the page shows the image as imported again */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtworkDetail"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_page_preview: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Key of the recipe the URL was made for, as given in `thumbnail_url` and `preview_url`.
+                 *     When it names the page's current recipe the response may be cached forever.
+                 */
+                c?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Page ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Preview of the page as shown: corrected when it has a recipe */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": components["schemas"]["FileBytes"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_page_thumb: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Key of the recipe the URL was made for, as given in `thumbnail_url` and `preview_url`.
+                 *     When it names the page's current recipe the response may be cached forever.
+                 */
+                c?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Page ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Thumbnail of the page as shown: corrected when it has a recipe */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": components["schemas"]["FileBytes"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     list_profiles: {
         parameters: {
             query?: never;
@@ -711,6 +2469,317 @@ export interface operations {
                 };
             };
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    update_profile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Profile ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProfilePatch"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Profile"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `last_adult`: one adult profile must remain */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    set_pin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Profile ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PinChange"];
+            };
+        };
+        responses: {
+            /** @description The profile; `has_pin` tells the outcome */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Profile"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `pin_required` or `pin_incorrect`: the PIN in force must be given to change or remove it */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `adult_required`: only adult profiles have a PIN */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    verify_pin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Profile ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PinAttempt"];
+            };
+        };
+        responses: {
+            /** @description Whether the PIN is right */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PinVerdict"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `pin_not_set`: the profile has no PIN */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_tags: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description All tags, by label */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TagCount"][];
+                };
+            };
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_trash: {
+        parameters: {
+            query?: {
+                /** @description `next_cursor` of the previous page. */
+                cursor?: string;
+                /** @description Page size, 1 to 200. Default 60. */
+                limit?: number;
+            };
+            header?: {
+                /** @description Acting profile ID; defaults to the first profile */
+                "X-Drawtrail-Profile"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Artworks in the trash, newest import first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtworkList"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    empty_trash: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Acting profile ID; must be an adult */
+                "X-Drawtrail-Profile"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmptyTrash"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrashEmptied"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description `adult_required`, `pin_required` or `pin_incorrect` */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

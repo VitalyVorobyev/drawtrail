@@ -1,176 +1,16 @@
 //! End-to-end tests of the API against a library in a temporary directory.
 //! Every image is generated here; no real artwork is used.
 
-use std::{
-    io::Cursor,
-    path::{Path, PathBuf},
-};
+mod common;
 
 use axum::{
     body::Body,
-    http::{HeaderMap, Request, StatusCode, header},
+    http::{Request, StatusCode, header},
 };
-use drawtrail_server::{AppState, app};
-use http_body_util::BodyExt;
-use image::{ImageFormat, Rgb, RgbImage};
+use common::*;
+use drawtrail_server::AppState;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use tempfile::TempDir;
-use tower::ServiceExt;
-
-const BOUNDARY: &str = "drawtrail-test-boundary";
-
-struct Reply {
-    status: StatusCode,
-    headers: HeaderMap,
-    body: Vec<u8>,
-}
-
-impl Reply {
-    fn json(&self) -> Value {
-        serde_json::from_slice(&self.body).expect("JSON body")
-    }
-
-    fn header(&self, name: header::HeaderName) -> &str {
-        self.headers
-            .get(name)
-            .map(|value| value.to_str().unwrap())
-            .unwrap_or("")
-    }
-}
-
-async fn send(state: &AppState, request: Request<Body>) -> Reply {
-    let response = app(state.clone()).oneshot(request).await.unwrap();
-    let status = response.status();
-    let headers = response.headers().clone();
-    let body = response.into_body().collect().await.unwrap().to_bytes();
-    Reply {
-        status,
-        headers,
-        body: body.to_vec(),
-    }
-}
-
-async fn get(state: &AppState, uri: &str) -> Reply {
-    send(state, Request::get(uri).body(Body::empty()).unwrap()).await
-}
-
-async fn open(dir: &TempDir) -> AppState {
-    AppState::open(dir.path()).await.unwrap()
-}
-
-/// A synthetic picture: a colour gradient, so resizing and encoding have something to do.
-fn picture(width: u32, height: u32) -> RgbImage {
-    RgbImage::from_fn(width, height, |x, y| {
-        Rgb([(x * 255 / width) as u8, (y * 255 / height) as u8, 120])
-    })
-}
-
-fn encode(image: &RgbImage, format: ImageFormat) -> Vec<u8> {
-    let mut bytes = Cursor::new(Vec::new());
-    image.write_to(&mut bytes, format).unwrap();
-    bytes.into_inner()
-}
-
-fn png(width: u32, height: u32) -> Vec<u8> {
-    encode(&picture(width, height), ImageFormat::Png)
-}
-
-/// A JPEG whose EXIF block says "rotate 90 degrees clockwise to display" (orientation 6).
-fn jpeg_rotated(width: u32, height: u32) -> Vec<u8> {
-    let jpeg = encode(&picture(width, height), ImageFormat::Jpeg);
-    let mut exif = b"Exif\0\0MM\0\x2a\0\0\0\x08".to_vec();
-    exif.extend_from_slice(&[0, 1]); // one IFD entry
-    exif.extend_from_slice(&[0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0]); // Orientation = 6
-    exif.extend_from_slice(&[0, 0, 0, 0]); // no further IFD
-    let mut out = jpeg[..2].to_vec(); // SOI
-    out.extend_from_slice(&[0xff, 0xe1]);
-    out.extend_from_slice(&u16::try_from(exif.len() + 2).unwrap().to_be_bytes());
-    out.extend_from_slice(&exif);
-    out.extend_from_slice(&jpeg[2..]);
-    out
-}
-
-fn sha256_hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
-}
-
-fn multipart(fields: &[(&str, &str)], file: Option<(&str, &[u8])>) -> Vec<u8> {
-    let mut body = Vec::new();
-    for (name, value) in fields {
-        body.extend_from_slice(
-            format!(
-                "--{BOUNDARY}\r\ncontent-disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n"
-            )
-            .as_bytes(),
-        );
-    }
-    if let Some((filename, bytes)) = file {
-        body.extend_from_slice(
-            format!(
-                "--{BOUNDARY}\r\ncontent-disposition: form-data; name=\"file\"; filename=\"{filename}\"\r\n\
-                 content-type: application/octet-stream\r\n\r\n"
-            )
-            .as_bytes(),
-        );
-        body.extend_from_slice(bytes);
-        body.extend_from_slice(b"\r\n");
-    }
-    body.extend_from_slice(format!("--{BOUNDARY}--\r\n").as_bytes());
-    body
-}
-
-fn upload_request(body: Vec<u8>) -> Request<Body> {
-    Request::post("/api/artworks")
-        .header(
-            header::CONTENT_TYPE,
-            format!("multipart/form-data; boundary={BOUNDARY}"),
-        )
-        .body(Body::from(body))
-        .unwrap()
-}
-
-async fn default_profile(state: &AppState) -> String {
-    let profiles = get(state, "/api/profiles").await.json();
-    profiles[0]["id"].as_str().unwrap().to_owned()
-}
-
-async fn upload_as(state: &AppState, artist: &str, filename: &str, bytes: &[u8]) -> Reply {
-    let body = multipart(&[("artist_id", artist)], Some((filename, bytes)));
-    send(state, upload_request(body)).await
-}
-
-/// Uploads as the default profile and returns the created artwork.
-async fn upload(state: &AppState, bytes: &[u8]) -> Value {
-    let artist = default_profile(state).await;
-    let reply = upload_as(state, &artist, "drawing.png", bytes).await;
-    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.json());
-    reply.json()
-}
-
-fn files_under(dir: &Path) -> Vec<PathBuf> {
-    let mut files = Vec::new();
-    let mut pending = vec![dir.to_path_buf()];
-    while let Some(dir) = pending.pop() {
-        for entry in std::fs::read_dir(dir).unwrap() {
-            let path = entry.unwrap().path();
-            if path.is_dir() {
-                pending.push(path);
-            } else {
-                files.push(path);
-            }
-        }
-    }
-    files
-}
-
-fn decoded_size(bytes: &[u8]) -> (u32, u32) {
-    let image = image::load_from_memory(bytes).unwrap();
-    (image.width(), image.height())
-}
 
 #[tokio::test]
 async fn first_start_creates_the_library_and_a_restart_leaves_it_unchanged() {
@@ -244,13 +84,16 @@ async fn upload_creates_a_one_page_artwork_that_survives_a_restart() {
         "created_date": { "value": null, "precision": "unknown" },
         "page_count": 1,
         "cover": {
+            "page_id": pages[0]["id"],
             "sha256": hash,
             "width": 64,
             "height": 48,
             "thumbnail_url": format!("/api/media/{hash}/thumb?v=1"),
             "preview_url": format!("/api/media/{hash}/preview?v=1"),
         },
+        "is_favorite": false,
         "created_at": created["created_at"],
+        "trashed_at": null,
     });
     let list = get(&state, "/api/artworks").await.json();
     assert_eq!(
@@ -877,12 +720,33 @@ fn openapi_document_describes_every_route() {
         [
             "/api/artworks",
             "/api/artworks/{id}",
+            "/api/artworks/{id}/assets",
+            "/api/artworks/{id}/comments",
+            "/api/artworks/{id}/favorite",
+            "/api/artworks/{id}/pages",
+            "/api/artworks/{id}/pages/order",
+            "/api/artworks/{id}/restore",
+            "/api/artworks/{id}/story",
+            "/api/artworks/{id}/story/revisions",
+            "/api/artworks/{id}/tags",
+            "/api/assets/{id}",
+            "/api/comments/{id}",
             "/api/health",
             "/api/library",
             "/api/media/{sha256}/original",
             "/api/media/{sha256}/preview",
             "/api/media/{sha256}/thumb",
+            "/api/pages/{id}",
+            "/api/pages/{id}/correction",
+            "/api/pages/{id}/preview",
+            "/api/pages/{id}/thumb",
             "/api/profiles",
+            "/api/profiles/{id}",
+            "/api/profiles/{id}/pin",
+            "/api/profiles/{id}/verify-pin",
+            "/api/tags",
+            "/api/trash",
+            "/api/trash/empty",
         ]
     );
     assert!(document["paths"]["/api/artworks"]["post"].is_object());

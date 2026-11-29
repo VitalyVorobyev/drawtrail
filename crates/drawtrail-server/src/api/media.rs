@@ -24,7 +24,7 @@ use tokio_util::io::ReaderStream;
 use crate::{
     derivatives::{DERIVATIVE_MIME, DerivativeError, Variant},
     error::{ApiError, ErrorBody},
-    media::is_sha256,
+    media::{MIME_OCTET_STREAM, is_sha256},
     state::AppState,
 };
 
@@ -35,17 +35,22 @@ use crate::{
 pub struct FileBytes(Vec<u8>);
 
 const IMMUTABLE: HeaderValue = HeaderValue::from_static("private, max-age=31536000, immutable");
+const REVALIDATE: HeaderValue = HeaderValue::from_static("private, no-cache");
 
 /// MIME type of the asset with this hash, or `not_found`. Only files with an asset row are served.
 async fn asset_mime(state: &AppState, sha256: &str) -> Result<String, ApiError> {
     if !is_sha256(sha256) {
         return Err(ApiError::not_found());
     }
-    sqlx::query_scalar("SELECT mime_type FROM media_asset WHERE sha256 = ?1 LIMIT 1")
-        .bind(sha256)
-        .fetch_optional(&state.db)
-        .await?
-        .ok_or(ApiError::not_found())
+    // The same bytes may also be attached somewhere as an opaque file; prefer a recognised type.
+    sqlx::query_scalar(
+        "SELECT mime_type FROM media_asset WHERE sha256 = ?1 ORDER BY mime_type = ?2, id LIMIT 1",
+    )
+    .bind(sha256)
+    .bind(MIME_OCTET_STREAM)
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or(ApiError::not_found())
 }
 
 fn header(value: &str) -> HeaderValue {
@@ -177,19 +182,36 @@ async fn derivative(
         .derivatives
         .ensure(sha256, &mime, variant)
         .await
-        .map_err(|err| match err {
-            DerivativeError::HeicUnsupported => {
-                ApiError::new(StatusCode::NOT_IMPLEMENTED, "heic_decoder_unavailable")
-            }
-            DerivativeError::Undecodable => {
-                ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "undecodable_image")
-            }
-            DerivativeError::Io(err) => ApiError::internal("derivative", err),
-        })?;
-    let file = File::open(&path).await?;
+        .map_err(derivative_error)?;
+    // The URL names the content hash, so the response never changes.
+    serve_derivative(&path, true).await
+}
+
+pub(super) fn derivative_error(err: DerivativeError) -> ApiError {
+    match err {
+        DerivativeError::HeicUnsupported => {
+            ApiError::new(StatusCode::NOT_IMPLEMENTED, "heic_decoder_unavailable")
+        }
+        DerivativeError::Undecodable => {
+            ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "undecodable_image")
+        }
+        DerivativeError::Io(err) => ApiError::internal("derivative", err),
+    }
+}
+
+/// Sends a cached derivative. `immutable` says whether the URL it was asked by can ever show
+/// anything else; if it can, the browser must ask again each time.
+pub(super) async fn serve_derivative(
+    path: &std::path::Path,
+    immutable: bool,
+) -> Result<Response, ApiError> {
+    let file = File::open(path).await?;
     let len = file.metadata().await?.len();
     let mut headers = HeaderMap::new();
-    headers.insert(CACHE_CONTROL, IMMUTABLE);
+    headers.insert(
+        CACHE_CONTROL,
+        if immutable { IMMUTABLE } else { REVALIDATE },
+    );
     headers.insert(CONTENT_TYPE, HeaderValue::from_static(DERIVATIVE_MIME));
     headers.insert(CONTENT_LENGTH, HeaderValue::from(len));
     Ok((headers, Body::from_stream(ReaderStream::new(file))).into_response())
