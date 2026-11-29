@@ -12,13 +12,13 @@ const tones: Record<ToastTone, string> = {
   danger: "border-danger",
 };
 
-/** Where toasts appear: above the tab bar on a phone, bottom-left elsewhere. Mounted once. */
+/** Where toasts appear: above the capture button on a phone, bottom-left elsewhere. Mounted once. */
 export function Toaster() {
   const toasts = useSyncExternalStore(subscribeToasts, getToasts, getToasts);
   return (
     <section
       aria-label={t("common.notifications")}
-      className="pointer-events-none fixed inset-x-3 bottom-[calc(var(--tabbar-height)+env(safe-area-inset-bottom)+0.75rem)] z-[60] flex flex-col items-center gap-2 md:inset-x-auto md:bottom-5 md:left-5 md:items-start"
+      className="pointer-events-none fixed inset-x-3 bottom-[calc(env(safe-area-inset-bottom)+5.75rem)] z-[60] flex flex-col items-center gap-2 md:inset-x-auto md:bottom-5 md:left-5 md:items-start"
     >
       <ol aria-live="polite" className="contents">
         {toasts.map((toast) => (

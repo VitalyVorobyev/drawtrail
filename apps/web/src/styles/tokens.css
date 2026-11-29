@@ -43,7 +43,6 @@
 
   /* Layout */
   --bar-height: 3.75rem;
-  --tabbar-height: 3.75rem;
 }
 
 :root[data-theme="light"] {

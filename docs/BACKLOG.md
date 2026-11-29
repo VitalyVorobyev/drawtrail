@@ -33,24 +33,12 @@ A ticket marked **API done** has its server side finished and tested (endpoints 
 
 | ID | Goal | Done when |
 |---|---|---|
-| M1-1 | Capture flow on the phone: camera, review, save; artist preselected | Photograph to saved in under ten seconds, no typing |
-| M1-2 | Correction editor: four corners and quarter-turn rotation, stored as a recipe; server-side warp. **API done**; left: the editor | Recipe can be changed and reset; the original file is byte-identical afterwards |
-| M1-3 | Batch import: many files or a folder, resumable, duplicates flagged by hash, photo dates offered as suggestions | Interrupting and re-running creates no duplicates and loses nothing |
-| M1-4 | Multi-page works and attachments: add, reorder, remove pages; attach project file and time-lapse. **API done**; left: the UI (the export round-trip is tested) | A ten-page sketchbook and a digital work with its project file both round-trip through export |
-| M1-5 | Details: title, approximate date with precision, medium, state, where the paper is kept. **API done** (with `sort=created`); left: the form | "Summer 2024", "2023" and "unknown" can each be entered and sort sensibly |
-| M1-6 | Profiles: picker, add and edit, optional PIN for adults. **API done**; left: picker and settings UI | Favourites and authorship follow the chosen profile |
-| M1-7 | Favourites and tags, with filters on the wall. **API done**; left: the UI | Each profile sees its own favourites |
-| M1-8 | Stories as text, and parent comments, shown separately. **API done**; left: the UI | Editing a story keeps the previous version |
-| M1-9 | Stories as audio: record, play, replace. **API done** (upload, typed playback with ranges); left: recording and playback UI | Works on the phone and the iPad (depends on M1-S1) |
-| M1-10 | Trash: delete, undo, empty (adult only), file clean-up. **API done**; left: the UI | A file shared by two works survives deleting one of them |
+| M1-3 | Batch import, the server half: a way to ask "do you have these bytes?" before sending, and photo dates offered as suggestions. **Web done**: many files or a dropped or picked folder, duplicates flagged from `duplicate_of` with one tap to move the extra copies to the trash, files already in the list skipped on a re-run | Interrupting and re-running, even after a reload, creates no duplicates and loses nothing |
+| M1-9 | Stories as audio on the real devices. **API and UI done** (record with MediaRecorder on a secure page, file input with `capture` otherwise; play; replace); left: try it on the phone and the iPad | Works on the phone and the iPad (depends on M1-S1) |
 | M1-12 | First real installation, following [DEPLOYMENT](DEPLOYMENT.md): `scripts/install.sh` on the Mac mini (primary) and the MacBook (replica), Tailscale Serve, the app on the phone's home screen, an update from the MacBook with `scripts/remote-update.sh`, and the manual restore drill of ADR 0008. **Server, scripts and guide done**; none of this has run on the real machines or under launchd yet | Phone, iPad and Mac all reach it by one stable address; it survives a reboot of the mini; the MacBook's copy is equal; an export restored on the MacBook passes `verify`; the guide is corrected where it was wrong |
 | M1-14 | Automatic corner detection as a suggestion in the correction editor | Corners are pre-placed correctly on most plain-background photos; always adjustable |
-
-## Replica (ADR 0012)
-
-| ID | Goal | Done when |
-|---|---|---|
-| R-3 | Web app shows replica state and last sync; write controls hidden | Visible on every screen of a replica |
+| M1-15 | A story can be emptied: `PUT /artworks/{id}/story` refuses a story with neither text nor recording, so the web app cannot clear one that was written by mistake (the previous version would still be kept) | Clearing a story works and keeps the revision |
+| M1-16 | A full-resolution rendition of a corrected page, for deep zoom. Today a straightened page stops at the 2000 px preview, because the original is the photo before straightening | Zooming into a corrected page shows pencil lines as sharply as an uncorrected one |
 
 ## M2 — Worlds (coarse)
 

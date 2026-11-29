@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 
 import { ApiError } from "../../api/errors";
-import { queryKeys } from "../../api/queries";
+import { ALL_WORKS, queryKeys } from "../../api/queries";
 import type { ArtworkDetail } from "../../api/types";
 import { t } from "../../messages";
 import { ProfileContext } from "../../profile/ProfileContext";
@@ -28,7 +28,7 @@ function OpenButton() {
 
 function renderImport(upload: UploadFn<ArtworkDetail>) {
   const client = new QueryClient();
-  client.setQueryData(queryKeys.wall, { pages: [{ items: [work("old")], next_cursor: null }], pageParams: [null] });
+  client.setQueryData(queryKeys.wall(ALL_WORKS), { pages: [{ items: [work("old")], next_cursor: null }], pageParams: [null] });
   render(
     <QueryClientProvider client={client}>
       <ProfileContext value={{ profiles: [parent, artist], acting: artist, choose: () => {}, openPicker: () => {} }}>
@@ -59,7 +59,7 @@ test("uploads the chosen files for the chosen artist and puts them on the wall",
     ["two.png", parent.id],
   ]);
 
-  const wall = client.getQueryData<{ pages: { items: { id: string }[] }[] }>(queryKeys.wall);
+  const wall = client.getQueryData<{ pages: { items: { id: string }[] }[] }>(queryKeys.wall(ALL_WORKS));
   expect(wall?.pages[0]?.items.map((item) => item.id)).toEqual(["new-two.png", "new-one.png", "old"]);
 });
 

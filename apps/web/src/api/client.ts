@@ -24,6 +24,11 @@ type JsonPostPath = {
   [P in keyof paths]: paths[P] extends { post: { requestBody: { content: { "application/json": unknown } } } } ? P : never;
 }[keyof paths];
 
+/** The success body of an operation of the contract, by its operation ID. */
+export type Ok<K extends keyof operations> = OkOf<operations[K]>;
+/** The JSON request body of an operation of the contract. */
+export type Body<K extends keyof operations> = BodyOf<operations[K]>;
+
 export type GetResult<P extends GetPath> = OkOf<paths[P]["get"]>;
 export type PostResult<P extends JsonPostPath> = OkOf<paths[P]["post"]>;
 export type ArtworkListQuery = QueryOf<operations["list_artworks"]>;
@@ -40,7 +45,7 @@ function buildUrl(template: string, path?: Readonly<Record<string, string>>, que
   if (query) {
     const search = new URLSearchParams();
     for (const [key, value] of Object.entries(query)) {
-      if (typeof value === "string" || typeof value === "number") search.set(key, String(value));
+      if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") search.set(key, String(value));
     }
     const text = search.toString();
     if (text) url += `?${text}`;
@@ -86,5 +91,18 @@ export function apiPost<P extends JsonPostPath>(path: P, body: BodyOf<paths[P]["
     method: "POST",
     headers: apiHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify(body),
+  });
+}
+
+/**
+ * Any other call with an optional JSON body. `url` is a concrete address (IDs already encoded);
+ * the caller names the result type from the contract with `Ok<"operation_id">`. A `204` resolves
+ * with `null`.
+ */
+export function apiSend<T>(method: "POST" | "PUT" | "PATCH" | "DELETE", url: string, body?: unknown): Promise<T> {
+  return send<T>(url, {
+    method,
+    headers: apiHeaders(body === undefined ? undefined : { "Content-Type": "application/json" }),
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
 }

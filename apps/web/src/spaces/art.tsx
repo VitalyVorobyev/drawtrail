@@ -26,32 +26,3 @@ export function EmptyWallArt() {
     </svg>
   );
 }
-
-/** An open book with a map route across it. */
-export function WorldsArt() {
-  return (
-    <svg viewBox="0 0 320 200" className="w-full" {...line}>
-      <path d="M160 48c-28-16-64-18-112-8v124c48-10 84-8 112 8 28-16 64-18 112-8V40c-48-10-84-8-112 8Z" className={frame} />
-      <path d="M160 48v124" className="stroke-ink" />
-      <path d="M72 132c10-22 22-30 34-22s18-2 24-22" className="stroke-accent" strokeDasharray="2 9" />
-      <path d="m66 126 12 12m0-12-12 12" className="stroke-accent" />
-      <circle cx="222" cy="92" r="20" className="fill-highlight stroke-ink" />
-      <path d="M190 146c8-14 20-22 32-22s24 8 32 22" className="stroke-ink" />
-    </svg>
-  );
-}
-
-/** Frames hung in a row on a gallery wall, one spot still empty. */
-export function ExhibitionsArt() {
-  return (
-    <svg viewBox="0 0 320 200" className="w-full" {...line}>
-      <path d="M16 178h288" className="stroke-ink" />
-      <rect x="34" y="56" width="72" height="92" rx="3" className={frame} />
-      <path d="M48 126c10-20 18-24 26-12s14 4 20-14" className="stroke-accent" />
-      <rect x="126" y="40" width="84" height="64" rx="3" className={frame} />
-      <circle cx="168" cy="72" r="14" className="fill-highlight stroke-ink" />
-      <rect x="230" y="62" width="64" height="84" rx="3" className="fill-none stroke-ink-muted" strokeDasharray="3 9" />
-      <path d="M70 56 86 34l16 22M150 40l18-22 18 22" className="stroke-ink-muted" strokeWidth="2" />
-    </svg>
-  );
-}

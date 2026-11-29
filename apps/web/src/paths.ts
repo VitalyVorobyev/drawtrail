@@ -1,9 +1,9 @@
 /** The app's addresses, in one place. Each work has its own, so it can be linked and reopened. */
 export const paths = {
   studio: "/",
-  work: (id: string) => `/works/${encodeURIComponent(id)}`,
-  worlds: "/worlds",
-  exhibitions: "/exhibitions",
+  /** `search` carries the wall's filters along, so previous and next follow the wall as it was. */
+  work: (id: string, search = "") => `/works/${encodeURIComponent(id)}${search}`,
+  trash: "/trash",
 } as const;
 
 /** Where the original bytes of a file are served. */

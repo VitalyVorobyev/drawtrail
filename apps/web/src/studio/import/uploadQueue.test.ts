@@ -54,7 +54,7 @@ describe("UploadQueue", () => {
     await settle();
     take("d").resolve("D");
     await settle();
-    expect(countUploads(queue.getSnapshot())).toEqual({ total: 4, done: 4, failed: 0, active: 0 });
+    expect(countUploads(queue.getSnapshot())).toEqual({ total: 4, done: 4, failed: 0, active: 0, duplicates: 0 });
   });
 
   test("one failing file does not stop the others", async () => {
@@ -152,5 +152,72 @@ describe("UploadQueue", () => {
     const before = seen.length;
     queue.add(files("b"), "artist");
     expect(seen).toHaveLength(before);
+  });
+});
+
+describe("duplicates and re-runs", () => {
+  const picked = (name: string, size = 1) => new File(["x".repeat(size)], name, { lastModified: 7 });
+  const keyOf = (file: File) => `${file.name}:${file.size}:${file.lastModified}`;
+
+  test("flags what the server already had, without dropping it", async () => {
+    const queue = new UploadQueue<{ id: string; dup: boolean }>({
+      upload: (file) => Promise.resolve({ id: `w-${file.name}`, dup: file.name === "old.jpg" }),
+      inspect: (result) => ({ id: result.id, duplicate: result.dup }),
+    });
+    queue.add([picked("old.jpg"), picked("new.jpg")], "artist");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const items = queue.getSnapshot();
+    expect(items.map((item) => [item.status, item.duplicate, item.resultId])).toEqual([
+      ["done", true, "w-old.jpg"],
+      ["done", false, "w-new.jpg"],
+    ]);
+    expect(countUploads(items).duplicates).toBe(1);
+
+    const [first] = items;
+    if (first) queue.markCopyRemoved(first.id);
+    expect(countUploads(queue.getSnapshot()).duplicates).toBe(0);
+    expect(queue.getSnapshot()[0]?.copyRemoved).toBe(true);
+  });
+
+  test("picking the same files again sends only what is missing and retries what failed", async () => {
+    const sent: string[] = [];
+    let failB = true;
+    const queue = new UploadQueue<string>({
+      upload: (file) => {
+        sent.push(file.name);
+        if (file.name === "b.jpg" && failB) return Promise.reject(new Error("offline"));
+        return Promise.resolve(file.name);
+      },
+      keyOf,
+    });
+    expect(queue.add([picked("a.jpg"), picked("b.jpg")], "artist")).toBe(0);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(queue.getSnapshot().map((item) => item.status)).toEqual(["done", "failed"]);
+
+    failB = false;
+    // The interrupted batch is chosen again, with one more file.
+    expect(queue.add([picked("a.jpg"), picked("b.jpg"), picked("c.jpg")], "artist")).toBe(2);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(sent).toEqual(["a.jpg", "b.jpg", "b.jpg", "c.jpg"]);
+    expect(sent.filter((name) => name === "a.jpg")).toHaveLength(1);
+    expect(queue.getSnapshot().map((item) => [item.name, item.status])).toEqual([
+      ["a.jpg", "done"],
+      ["b.jpg", "done"],
+      ["c.jpg", "done"],
+    ]);
+  });
+
+  test("the same name with different bytes is a different file", () => {
+    const queue = new UploadQueue<string>({ upload: () => new Promise(() => {}), keyOf });
+    expect(queue.add([picked("a.jpg", 1), picked("a.jpg", 2)], "artist")).toBe(0);
+    expect(queue.getSnapshot()).toHaveLength(2);
+  });
+
+  test("once the list is cleared a file can be added afresh", async () => {
+    const queue = new UploadQueue<string>({ upload: (file) => Promise.resolve(file.name), keyOf });
+    queue.add([picked("a.jpg")], "artist");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    queue.clearFinished();
+    expect(queue.add([picked("a.jpg")], "artist")).toBe(0);
   });
 });

@@ -6,7 +6,7 @@ export interface EmptyStateProps {
   /** A drawing that sets the scene. Decorative. */
   art?: ReactNode;
   title: string;
-  body?: string;
+  body?: string | undefined;
   /** What to do next: usually one button. */
   action?: ReactNode;
   /** A quiet line under everything, such as "not open yet". */

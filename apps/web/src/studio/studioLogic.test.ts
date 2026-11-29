@@ -1,0 +1,165 @@
+import { describe, expect, test } from "vitest";
+
+import { audioExtension, canRecord, formatSeconds, pickAudioMime } from "../artwork/recorder";
+import { storyRole } from "../artwork/StoryPanel";
+import { addTag, suggestTags } from "../artwork/TagInput";
+import { ALL_WORKS } from "../api/queries";
+import { syncLine } from "../shell/ReplicaBanner";
+import { t } from "../messages";
+import { artist, parent, replicaLibrary, work } from "../test/harness";
+import { filtersFromSearch, isFiltered, searchFromFilters } from "./filters";
+import { fileKey, isClutter, looksLikeImage, picturesOf } from "./import/files";
+import { splitByKnownDate } from "./StudioPage";
+
+describe("wall filters in the address", () => {
+  test("the plain wall has no query string", () => {
+    expect(searchFromFilters(ALL_WORKS)).toBe("");
+    expect(filtersFromSearch(new URLSearchParams(""))).toEqual(ALL_WORKS);
+  });
+
+  test("every filter round-trips, including tags with spaces and other scripts", () => {
+    const filters = { sort: "created", favorite: true, artist: "profile-1", tag: "морской дракон & co" } as const;
+    const search = searchFromFilters(filters);
+    expect(search.startsWith("?")).toBe(true);
+    expect(filtersFromSearch(new URLSearchParams(search))).toEqual(filters);
+  });
+
+  test("unknown values fall back to the defaults", () => {
+    expect(filtersFromSearch(new URLSearchParams("sort=sideways&fav=yes&tag="))).toEqual(ALL_WORKS);
+  });
+
+  test("sorting alone is not a filter", () => {
+    expect(isFiltered({ ...ALL_WORKS, sort: "created" })).toBe(false);
+    expect(isFiltered({ ...ALL_WORKS, tag: "dragon" })).toBe(true);
+  });
+});
+
+test("sorted by date made, works without a date form their own group in the order given", () => {
+  const works = [
+    work("a", { created_date: { precision: "year", value: "2025" } }),
+    work("b", { created_date: { precision: "day", value: "2024-01-02" } }),
+    work("c"),
+    work("d"),
+  ];
+  const { dated, undated } = splitByKnownDate(works);
+  expect(dated.map((item) => item.id)).toEqual(["a", "b"]);
+  expect(undated.map((item) => item.id)).toEqual(["c", "d"]);
+});
+
+describe("folder import", () => {
+  const named = (name: string, type = "", path = "") => {
+    const file = new File(["x"], name, { type });
+    Object.defineProperty(file, "webkitRelativePath", { value: path });
+    return file;
+  };
+
+  test("keeps pictures by type or extension and drops clutter", () => {
+    expect(looksLikeImage({ name: "a.bin", type: "image/png" })).toBe(true);
+    expect(looksLikeImage({ name: "IMG_1.HEIC", type: "" })).toBe(true);
+    expect(looksLikeImage({ name: "notes.txt", type: "text/plain" })).toBe(false);
+    expect(looksLikeImage({ name: "noextension", type: "" })).toBe(false);
+    expect(isClutter(".DS_Store")).toBe(true);
+    expect(isClutter("Thumbs.db")).toBe(true);
+  });
+
+  test("orders a folder by path with numbers in their natural order", () => {
+    const files = [
+      named("page10.jpg", "image/jpeg", "book/page10.jpg"),
+      named(".DS_Store", "", "book/.DS_Store"),
+      named("page2.jpg", "image/jpeg", "book/page2.jpg"),
+      named("readme.txt", "text/plain", "book/readme.txt"),
+      named("cover.png", "image/png", "a/cover.png"),
+    ];
+    expect(picturesOf(files).map((file) => file.name)).toEqual(["cover.png", "page2.jpg", "page10.jpg"]);
+  });
+
+  test("the same file picked twice has the same key; a changed one does not", () => {
+    const a = { name: "a.jpg", size: 10, lastModified: 5 };
+    expect(fileKey(a)).toBe(fileKey({ ...a }));
+    expect(fileKey(a)).not.toBe(fileKey({ ...a, size: 11 }));
+    expect(fileKey(a)).not.toBe(fileKey({ ...a, lastModified: 6 }));
+  });
+});
+
+describe("recording", () => {
+  test("needs a secure page, the microphone API and MediaRecorder", () => {
+    const all = { isSecureContext: true, hasMicrophoneApi: true, hasMediaRecorder: true };
+    expect(canRecord(all)).toBe(true);
+    expect(canRecord({ ...all, isSecureContext: false })).toBe(false);
+    expect(canRecord({ ...all, hasMicrophoneApi: false })).toBe(false);
+    expect(canRecord({ ...all, hasMediaRecorder: false })).toBe(false);
+  });
+
+  test("picks the first format the browser records: WebM in Chrome, MP4 in Safari", () => {
+    expect(pickAudioMime(() => true)).toBe("audio/webm;codecs=opus");
+    expect(pickAudioMime((mime) => mime === "audio/mp4")).toBe("audio/mp4");
+    expect(pickAudioMime(() => false)).toBe("");
+  });
+
+  test("names the file by what it holds", () => {
+    expect(audioExtension("audio/webm;codecs=opus")).toBe("webm");
+    expect(audioExtension("audio/mp4")).toBe("m4a");
+    expect(audioExtension("audio/ogg; codecs=opus")).toBe("ogg");
+    expect(audioExtension("")).toBe("webm");
+  });
+
+  test("shows the time as minutes and seconds", () => {
+    expect(formatSeconds(0)).toBe("0:00");
+    expect(formatSeconds(75.9)).toBe("1:15");
+  });
+});
+
+test("the artist tells the story; a grown-up may write it down; other children read", () => {
+  const sibling = { ...artist, id: "profile-sibling" };
+  expect(storyRole(artist, artist.id)).toBe("artist");
+  expect(storyRole(parent, artist.id)).toBe("scribe");
+  expect(storyRole(sibling, artist.id)).toBe("reader");
+  expect(storyRole(parent, parent.id)).toBe("artist");
+});
+
+describe("tags", () => {
+  test("adding trims, collapses spaces and ignores repeats in any case", () => {
+    expect(addTag(["dragon"], "  sea   monster ")).toEqual(["dragon", "sea monster"]);
+    expect(addTag(["dragon"], "Dragon")).toEqual(["dragon"]);
+    expect(addTag(["dragon"], "   ")).toEqual(["dragon"]);
+  });
+
+  test("suggests known tags not on the work yet, matching what is typed, most used first", () => {
+    const known = [
+      { label: "robot", artwork_count: 2 },
+      { label: "dragon", artwork_count: 9 },
+      { label: "Dragonfly", artwork_count: 4 },
+      { label: "comic", artwork_count: 4 },
+    ];
+    expect(suggestTags(known, ["dragon"], "")).toEqual(["comic", "Dragonfly", "robot"]);
+    expect(suggestTags(known, [], "DRAG")).toEqual(["dragon", "Dragonfly"]);
+    expect(suggestTags(known, [], "", 1)).toEqual(["dragon"]);
+  });
+});
+
+describe("how fresh a copy is", () => {
+  const status = replicaLibrary.replica;
+  if (!status) throw new Error("fixture has no replica status");
+
+  test("says when it was last equal to the primary", () => {
+    // The hour depends on the time zone the test runs in; the day does not.
+    expect(syncLine(status)).toMatch(/^Up to date as of 1 Mar, \d\d:\d\d\.$/);
+    expect(syncLine({ ...status, last_sync_at: null, last_sync_status: "never" })).toBe(t("replica.never"));
+  });
+
+  test("says that a pull is running, with the count when known", () => {
+    expect(syncLine({ ...status, in_progress: true, originals_present: 1, originals_expected: 3 })).toBe(
+      t("replica.syncing.count", { present: 1, expected: 3 }),
+    );
+    expect(syncLine({ ...status, in_progress: true, originals_expected: 0 })).toBe(t("replica.syncing"));
+  });
+
+  test("a failed pull says why and that the older copy is still shown", () => {
+    const failed = syncLine({ ...status, last_sync_status: "failed", last_error: "primary_unreachable" });
+    expect(failed).toContain(t("replica.error.primary_unreachable"));
+    expect(failed).toContain("1 Mar");
+    expect(syncLine({ ...status, last_sync_status: "failed", last_error: "io", last_sync_at: null })).toBe(
+      t("replica.failed.never", { reason: t("replica.error.other") }),
+    );
+  });
+});

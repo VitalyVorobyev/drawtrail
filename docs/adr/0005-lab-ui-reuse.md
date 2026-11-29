@@ -46,3 +46,12 @@
 - **Rough edges:** the stage measures its lowest scale against an unpadded fit, so with a fit margin the lowest scale is set to 0.8 × fit and a pinch can shrink the drawing slightly below fit. The stage's accessible label is passed from the message catalogue; no English string from lab-ui surfaces.
 - **For the correction editor (M1-2):** the stage lays layers out in image pixels and exposes `useStage()` (`toImage`, `toClient`, `imageLength`) and `useStageDrag`, which is what a four-corner editor needs; this was the main reason to accept the dependency rather than write a small pan/zoom component. The quad editor itself is still to be built here.
 - The `vitavision/tokens-only` lint rule stays off: it was not evaluated against DrawTrail's token names in this ticket.
+
+## Outcome (M1-2, the correction editor)
+
+- Built in `apps/web/src/correction` on `ImageStage`, `ImageLayer`, `useStage` and `useStageDrag`; nothing else from the package. The stage is laid out in the pixels of the oriented original while showing the uncorrected 2000 px preview, so the corners are in original pixels with no conversion of their own, and what is sent is what the server stores.
+- The handles are buttons inside the stage: dragged with `useStageDrag` (which claims the touch, so the stage neither pans nor pinches), moved with the arrow keys (Shift for bigger steps), 56 px targets around a 24 px dot. While a corner is held, a loupe in the opposite top corner shows what the finger covers.
+- The outline is checked with the same rule as the server (inside the photo, convex, clockwise, no collapsed side) before Save is offered.
+- Quarter turns are not previewed by turning the photo: the side that will end up on top is marked instead. A real preview of the straightened result would need the warp in the browser.
+- The viewer's lowest scale is now exactly the padded fit (the ratio is taken from the measured viewport), so a pinch no longer shrinks the drawing below fit.
+- A corrected page is not offered the original for deep zoom: the original is the photo before straightening. It stays on the 2000 px corrected preview until the server makes a larger corrected rendition (backlog M1-16).

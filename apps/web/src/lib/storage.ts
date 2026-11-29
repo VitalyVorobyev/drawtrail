@@ -5,6 +5,8 @@
 
 export const PROFILE_KEY = "drawtrail.profile";
 export const THEME_KEY = "drawtrail.theme";
+export const PANEL_KEY = "drawtrail.panel";
+export const CAPTURE_ARTIST_KEY = "drawtrail.captureArtist";
 
 export function readStored(key: string): string | null {
   try {

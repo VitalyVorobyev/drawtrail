@@ -10,7 +10,9 @@ The first and only customer is the developer's own family. Working name; not leg
 
 ## Status
 
-Milestones M0 and M1 in progress. The server works: library directory and database, content-addressed media store, thumbnails and previews, and the JSON API of the Studio (details, pages, corrections, favourites, tags, stories, comments, trash, profiles). It exports and restores the library, checks its integrity, runs as a read-only replica of another server, and installs as a service on a Mac ([docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)). It serves the built web app. The web app has its own look (light and dark), a profile picker, the Studio wall (a virtualised grid of every work), import by drag-and-drop or file picker, and a full-screen viewer with zoom, pan and previous / next. Worlds and Exhibitions are empty states; titles, dates and the rest of the Studio API have no UI yet. Next: [docs/BACKLOG.md](docs/BACKLOG.md).
+Milestones M0 and M1 in progress. The server works: library directory and database, content-addressed media store, thumbnails and previews, and the JSON API of the Studio (details, pages, corrections, favourites, tags, stories, comments, trash, profiles). It exports and restores the library, checks its integrity, runs as a read-only replica of another server, and installs as a service on a Mac ([docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)). It serves the built web app.
+
+The web app is the Studio: the wall (a virtualised grid of every work) with sorting by date added or date made and filters for favourites, artist and tag kept in the address; capture from a phone's camera with a quick review; import of files and folders with duplicates flagged; and a page for each work with the drawing on a zoomable stage and, beside it, title, approximate date, medium, state, tags, the artist's story in words or as a recording, comments, pages, and the project file and time-lapse. Photos are straightened and cropped with four corners; the original is kept. There is a trash with undo, profiles with an optional PIN for grown-ups, a light and a dark look, and on a replica a banner with the state of the copy and no way to change anything. The app is the Studio only for now: Worlds and Exhibitions are on hold until their mechanics are designed, and any other address leads back to the wall. Recording in the page, the camera and touch gestures have been tried in desktop browsers only, not yet on the family's phone and iPad. Next: [docs/BACKLOG.md](docs/BACKLOG.md).
 
 ## Documents
 
@@ -33,10 +35,12 @@ apps/web                  React web app
   src/styles/tokens.css   design tokens: the only file with raw colours
   src/messages.ts         every user-facing string (ADR 0011)
   src/api                 typed fetch wrapper, queries, generated contract
-  src/ui                  own primitives: Button, Sheet, Toaster, EmptyState
-  src/shell, src/profile  app frame and navigation; who is acting
-  src/studio              the wall and import
-  src/viewer              full-screen detail view
+  src/ui                  own primitives: Button, Sheet, Toaster, EmptyState, fields
+  src/shell, src/profile  app frame, navigation, replica banner; who is acting, PINs
+  src/studio              the wall and its filters, capture, import, trash
+  src/viewer              the artwork page: the stage and its frame
+  src/artwork             what sits beside the drawing: details, date, tags, story, comments, pages, files
+  src/correction          straighten and crop: the four-corner editor
 crates/drawtrail-server   Rust server: API, media store, serves the web app
 scripts/                  install, update and uninstall as a macOS service (docs/DEPLOYMENT.md)
 tools/api-types           isolated toolchain that generates TypeScript types from the API (ADR 0006)

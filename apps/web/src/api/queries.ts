@@ -1,20 +1,58 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { InfiniteData, QueryClient } from "@tanstack/react-query";
 
+import { showToast } from "../ui/toast";
 import { apiGet, apiPost } from "./client";
-import { ApiError } from "./errors";
-import type { ArtworkDetail, ArtworkList, ArtworkSummary, Cover, NewProfile, Profile } from "./types";
+import { ApiError, errorMessage } from "./errors";
+import { patchProfile } from "./studio";
+import type { ArtworkDetail, ArtworkList, ArtworkSummary, Cover, NewProfile, Profile, ProfilePatch } from "./types";
 
 /** Works fetched per request. The API allows up to 200; a full page fills several screens. */
 export const WALL_PAGE_SIZE = 200;
 
+/** How the wall is sorted and narrowed. Mirrors the address bar (`studio/filters.ts`). */
+export interface WallFilters {
+  /** `imported`: newest import first. `created`: latest creation date first, unknown dates last. */
+  sort: "imported" | "created";
+  /** Only the acting profile's favourites. */
+  favorite: boolean;
+  artist: string | null;
+  tag: string | null;
+}
+
+export const ALL_WORKS: WallFilters = { sort: "imported", favorite: false, artist: null, tag: null };
+
+const WALL_PREFIX = ["artworks", "wall"] as const;
+
 export const queryKeys = {
+  library: ["library"] as const,
   profiles: ["profiles"] as const,
-  wall: ["artworks", "wall"] as const,
+  walls: WALL_PREFIX,
+  wall: (filters: WallFilters) => [...WALL_PREFIX, filters.sort, filters.favorite, filters.artist, filters.tag] as const,
   artwork: (id: string) => ["artworks", "detail", id] as const,
+  tags: ["tags"] as const,
+  trash: ["trash"] as const,
 };
 
 type WallData = InfiniteData<ArtworkList, string | null>;
+
+/** This server's library: its name and whether this is the family's library or a read-only copy of it (ADR 0012). */
+export function useLibrary() {
+  return useQuery({
+    queryKey: queryKeys.library,
+    queryFn: ({ signal }) => apiGet("/api/library", { signal }),
+    // A copy reports its sync state here: look again now and then, and often while a pull runs.
+    refetchInterval: (query) => {
+      const replica = query.state.data?.replica;
+      return replica ? (replica.in_progress ? 2_000 : 60_000) : false;
+    },
+  });
+}
+
+/** True on a replica: nothing can be changed here, so the app offers nothing that changes. */
+export function useReadOnly(): boolean {
+  return useLibrary().data?.role === "replica";
+}
 
 export function useProfiles() {
   return useQuery({
@@ -36,12 +74,35 @@ export function useCreateProfile() {
   });
 }
 
-/** The wall: every work, newest import first, loaded page by page. */
-export function useWall() {
+/** Puts a changed profile into the cached list. */
+export function applyProfile(client: QueryClient, profile: Profile): void {
+  client.setQueryData<Profile[]>(queryKeys.profiles, (list) => list?.map((item) => (item.id === profile.id ? profile : item)));
+}
+
+export function useUpdateProfile() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, patch }: { id: string; patch: ProfilePatch }) => patchProfile(id, patch),
+    onSuccess: (profile) => applyProfile(client, profile),
+  });
+}
+
+/** The wall: works in the order and selection `filters` ask for, loaded page by page. */
+export function useWall(filters: WallFilters = ALL_WORKS) {
   return useInfiniteQuery({
-    queryKey: queryKeys.wall,
+    queryKey: queryKeys.wall(filters),
     queryFn: ({ pageParam, signal }) =>
-      apiGet("/api/artworks", { query: { limit: WALL_PAGE_SIZE, ...(pageParam ? { cursor: pageParam } : {}) }, signal }),
+      apiGet("/api/artworks", {
+        query: {
+          limit: WALL_PAGE_SIZE,
+          ...(filters.sort === "created" ? { sort: "created" as const } : {}),
+          ...(filters.favorite ? { favorite: true } : {}),
+          ...(filters.artist ? { artist: filters.artist } : {}),
+          ...(filters.tag ? { tag: filters.tag } : {}),
+          ...(pageParam ? { cursor: pageParam } : {}),
+        },
+        signal,
+      }),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.next_cursor,
   });
@@ -55,7 +116,21 @@ export function useArtwork(id: string) {
   });
 }
 
-/** The cover of a work as the wall needs it, from the full record an upload returns. */
+export function useTags() {
+  return useQuery({ queryKey: queryKeys.tags, queryFn: ({ signal }) => apiGet("/api/tags", { signal }) });
+}
+
+export function useTrash() {
+  return useInfiniteQuery({
+    queryKey: queryKeys.trash,
+    queryFn: ({ pageParam, signal }) =>
+      apiGet("/api/trash", { query: { limit: WALL_PAGE_SIZE, ...(pageParam ? { cursor: pageParam } : {}) }, signal }),
+    initialPageParam: null as string | null,
+    getNextPageParam: (last) => last.next_cursor,
+  });
+}
+
+/** The cover of a work as the wall needs it, from the full record. */
 export function coverOf(detail: ArtworkDetail): Cover | null {
   const page = detail.pages.find((candidate) => candidate.id === detail.cover_page_id) ?? detail.pages[0];
   const file = page?.assets.find((candidate) => candidate.role === "original" || candidate.role === "render");
@@ -86,13 +161,80 @@ export function summaryOf(detail: ArtworkDetail): ArtworkSummary {
   };
 }
 
-/** Puts a freshly imported work at the top of the cached wall, without refetching it. */
+function mapWalls(client: QueryClient, change: (items: ArtworkSummary[]) => ArtworkSummary[]): void {
+  client.setQueriesData<WallData>({ queryKey: WALL_PREFIX }, (data) =>
+    data ? { ...data, pages: data.pages.map((page) => ({ ...page, items: change(page.items) })) } : data,
+  );
+}
+
+/**
+ * Edits change what the filters and the sort would answer. Refetching every loaded page after
+ * each keystroke-sized save would be heavy and would reshuffle the wall under the open work, so
+ * the cached walls are patched in place and refetched once, when the artwork page closes.
+ */
+let wallsStale = false;
+
+export function markWallsStale(): void {
+  wallsStale = true;
+}
+
+export function refreshStaleWalls(client: QueryClient): void {
+  if (!wallsStale) return;
+  wallsStale = false;
+  void client.invalidateQueries({ queryKey: WALL_PREFIX });
+  void client.invalidateQueries({ queryKey: queryKeys.tags });
+}
+
+/** Stores the full record a write returned, and shows it on every cached wall where the work already is. */
+export function applyDetail(client: QueryClient, detail: ArtworkDetail): void {
+  client.setQueryData(queryKeys.artwork(detail.id), detail);
+  const summary = summaryOf(detail);
+  mapWalls(client, (items) => items.map((item) => (item.id === detail.id ? summary : item)));
+  markWallsStale();
+}
+
+/** Takes a work off every cached wall (it went to the trash). */
+export function removeFromWalls(client: QueryClient, artworkId: string): void {
+  mapWalls(client, (items) => (items.some((item) => item.id === artworkId) ? items.filter((item) => item.id !== artworkId) : items));
+}
+
+/** Puts a freshly imported work at the top of the cached walls it belongs on, without refetching. */
 export function addToWall(client: QueryClient, detail: ArtworkDetail): void {
   client.setQueryData(queryKeys.artwork(detail.id), detail);
-  client.setQueryData<WallData>(queryKeys.wall, (data) => {
+  for (const [key, data] of client.getQueriesData<WallData>({ queryKey: WALL_PREFIX })) {
+    const [, , sort, favorite, artist, tag] = key;
     const first = data?.pages[0];
-    if (!data || !first) return data;
-    if (data.pages.some((page) => page.items.some((item) => item.id === detail.id))) return data;
-    return { ...data, pages: [{ ...first, items: [summaryOf(detail), ...first.items] }, ...data.pages.slice(1)] };
+    if (!data || !first) continue;
+    // A new work has no date, no tags and is nobody's favourite: it tops only the plain import-order walls.
+    if (sort !== "imported" || favorite !== false || tag !== null || (artist !== null && artist !== detail.artist_id)) continue;
+    if (data.pages.some((page) => page.items.some((item) => item.id === detail.id))) continue;
+    client.setQueryData<WallData>(key, {
+      ...data,
+      pages: [{ ...first, items: [summaryOf(detail), ...first.items] }, ...data.pages.slice(1)],
+    });
+  }
+  markWallsStale();
+}
+
+/**
+ * A write that answers with the whole work. The answer goes into the caches; a failure is told
+ * in a toast, since most of these are saved from a field losing focus with nowhere else to say it.
+ */
+export function useArtworkWrite<Input>(write: (input: Input) => Promise<ArtworkDetail>) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: write,
+    onSuccess: (detail) => applyDetail(client, detail),
+    onError: (error) => showToast({ tone: "danger", message: errorMessage(error) }),
+  });
+}
+
+/** A write on a work that answers with something else (a story, a comment): the work is fetched again. */
+export function useArtworkRefresh<Input, Output>(artworkId: string, write: (input: Input) => Promise<Output>) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: write,
+    onSuccess: () => client.invalidateQueries({ queryKey: queryKeys.artwork(artworkId) }),
+    onError: (error) => showToast({ tone: "danger", message: errorMessage(error) }),
   });
 }

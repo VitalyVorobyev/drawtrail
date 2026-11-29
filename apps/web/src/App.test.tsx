@@ -3,9 +3,9 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import { PROFILE_HEADER, getActingProfile, setActingProfile } from "./api/client";
-import { PROFILE_KEY } from "./lib/storage";
+import { PANEL_KEY, PROFILE_KEY } from "./lib/storage";
 import { t } from "./messages";
-import { artist, parent, renderApp, stubLayoutWidth, stubServer, work } from "./test/harness";
+import { artist, parent, renderApp, replicaLibrary, stubLayoutWidth, stubServer, work } from "./test/harness";
 import type { FakeServer } from "./test/harness";
 import { resetToasts } from "./ui/toast";
 
@@ -25,6 +25,15 @@ afterEach(() => {
   resetToasts();
 });
 
+/** The requests made so far, as plain text: address and JSON body. */
+function requests(mock: ReturnType<typeof stubServer>): { url: string; method: string; body: string }[] {
+  return mock.mock.calls.map(([input, init]) => ({
+    url: typeof input === "string" ? input : input instanceof URL ? input.href : input.url,
+    method: init?.method ?? "GET",
+    body: typeof init?.body === "string" ? init.body : "",
+  }));
+}
+
 function actAs(profileId: string) {
   window.localStorage.setItem(PROFILE_KEY, profileId);
   setActingProfile(profileId);
@@ -38,7 +47,7 @@ describe("profile picker", () => {
     expect(await screen.findByRole("heading", { name: t("profile.picker.title") })).toBeTruthy();
     expect(screen.queryByRole("navigation")).toBeNull();
 
-    await userEvent.click(screen.getByRole("button", { name: new RegExp(artist.display_name) }));
+    await userEvent.click(screen.getByRole("button", { name: new RegExp(`^${artist.display_name}`) }));
 
     expect(await screen.findByRole("heading", { name: t("wall.empty.title") })).toBeTruthy();
     expect(window.localStorage.getItem(PROFILE_KEY)).toBe(artist.id);
@@ -83,26 +92,22 @@ describe("profile picker", () => {
 describe("shell", () => {
   beforeEach(() => actAs(artist.id));
 
-  test("has the three spaces and marks the current one", async () => {
+  test("is the Studio and nothing else: no navigation between spaces", async () => {
     stubServer(server);
     renderApp();
 
-    const [nav] = await screen.findAllByRole("navigation", { name: t("nav.label") });
-    if (!nav) throw new Error("no navigation");
-    const links = within(nav).getAllByRole("link");
-    expect(links.map((link) => link.textContent)).toEqual([t("nav.studio"), t("nav.worlds"), t("nav.exhibitions")]);
-    expect(links.map((link) => link.getAttribute("aria-current"))).toEqual(["page", null, null]);
+    await screen.findByRole("heading", { name: t("wall.empty.title") });
+    expect(screen.getByRole("link", { name: t("app.name") }).getAttribute("href")).toBe("/");
+    expect(screen.queryByRole("navigation")).toBeNull();
   });
 
-  test("Worlds and Exhibitions say what will live there", async () => {
+  test("an address that is not part of the Studio leads back to the wall", async () => {
     stubServer(server);
-    const worlds = renderApp("/worlds");
-    expect(await screen.findByRole("heading", { name: t("worlds.empty.title") })).toBeTruthy();
-    expect(screen.getByText(t("space.soon"))).toBeTruthy();
-    worlds.unmount();
-
-    renderApp("/exhibitions");
-    expect(await screen.findByRole("heading", { name: t("exhibitions.empty.title") })).toBeTruthy();
+    for (const address of ["/worlds", "/exhibitions", "/no/such/place"]) {
+      const app = renderApp(address);
+      expect(await screen.findByRole("heading", { name: t("wall.empty.title") })).toBeTruthy();
+      app.unmount();
+    }
   });
 
   test("the acting profile goes out with API requests", async () => {
@@ -222,5 +227,140 @@ describe("the viewer", () => {
     stubServer(server);
     renderApp("/works/w1");
     expect(await screen.findByText(t("viewer.noImage.title"))).toBeTruthy();
+  });
+});
+
+describe("the artwork page", () => {
+  beforeEach(() => actAs(artist.id));
+
+  test("opens the details, saves a new title when the field is left, and shows it on the stage", async () => {
+    server.works = [work("a")];
+    const fetchMock = stubServer(server);
+    // Start with the details hidden, as on a phone, whatever width the test window claims.
+    window.localStorage.setItem(PANEL_KEY, "closed");
+    renderApp("/works/a");
+
+    const dialog = await screen.findByRole("dialog");
+    await userEvent.click(await within(dialog).findByRole("button", { name: t("viewer.showDetails") }));
+    const title = await within(dialog).findByLabelText(t("details.title"));
+    await userEvent.type(title, "Night market");
+    await userEvent.tab();
+
+    await within(dialog).findByRole("heading", { name: "Night market" });
+    const patch = requests(fetchMock).find((request) => request.method === "PATCH");
+    expect(patch?.url).toBe("/api/artworks/a");
+    expect(patch?.body).toBe('{"title":"Night market"}');
+  });
+
+  test("keeps the wall's filters in each work's address, so stepping follows the filtered wall", async () => {
+    server.works = [work("a"), work("b")];
+    const fetchMock = stubServer(server);
+    renderApp("/?sort=made&tag=dragon");
+
+    const wall = await screen.findByRole("list", { name: t("wall.undated.title") });
+    expect(within(wall).getAllByRole("link")[0]?.getAttribute("href")).toBe("/works/a?sort=made&tag=dragon");
+    expect(screen.getByRole("heading", { name: t("wall.undated.title") })).toBeTruthy();
+    const asked = requests(fetchMock)
+      .map((request) => request.url)
+      .find((url) => url.startsWith("/api/artworks?"));
+    expect(asked).toContain("sort=created");
+    expect(asked).toContain("tag=dragon");
+  });
+
+  test("a filter that matches nothing says so and offers the whole wall", async () => {
+    stubServer(server);
+    renderApp("/?fav=1");
+    expect(await screen.findByRole("heading", { name: t("filters.empty.title") })).toBeTruthy();
+    expect(screen.getByRole("button", { name: t("filters.clear") })).toBeTruthy();
+  });
+});
+
+describe("a read-only copy", () => {
+  beforeEach(() => actAs(artist.id));
+
+  test("says so on the wall and offers no way to add drawings", async () => {
+    server.works = [work("a")];
+    server.library = replicaLibrary;
+    stubServer(server);
+    renderApp("/");
+
+    expect(await screen.findByText(t("replica.title"))).toBeTruthy();
+    expect(screen.getByRole("button", { name: t("replica.syncNow") })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: t("wall.add") })).toBeNull();
+    expect(screen.queryByRole("button", { name: t("capture.button") })).toBeNull();
+  });
+
+  test("shows a work with every field switched off", async () => {
+    server.works = [work("a", { title: "Dragon" })];
+    server.library = replicaLibrary;
+    stubServer(server);
+    window.localStorage.setItem(PANEL_KEY, "closed");
+    renderApp("/works/a");
+
+    const dialog = await screen.findByRole("dialog");
+    expect(await within(dialog).findByText(t("replica.title"))).toBeTruthy();
+    await userEvent.click(await within(dialog).findByRole("button", { name: t("viewer.showDetails") }));
+    // The whole panel is one disabled fieldset, which switches off every field inside it.
+    const title = await within(dialog).findByLabelText(t("details.title"));
+    expect(title.closest("fieldset")?.disabled).toBe(true);
+    expect(within(dialog).queryByRole("button", { name: t("trash.move") })).toBeNull();
+    expect(within(dialog).getByRole<HTMLButtonElement>("button", { name: t("favorite.add") }).disabled).toBe(true);
+  });
+});
+
+describe("the trash", () => {
+  test("a child is told that emptying needs a grown-up", async () => {
+    actAs(artist.id);
+    server.trash = [work("gone", { title: "Old sketch", trashed_at: "2026-02-05T10:00:00Z" })];
+    stubServer(server);
+    renderApp("/trash");
+
+    expect(await screen.findByText("Old sketch")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: t("trash.empty") }));
+    expect(await screen.findByText(t("trash.empty.adultOnly"))).toBeTruthy();
+    expect(screen.queryByRole("button", { name: t("trash.empty.confirm") })).toBeNull();
+  });
+
+  test("a grown-up with a PIN is asked for it, and a wrong PIN deletes nothing", async () => {
+    actAs(parent.id);
+    server.profiles = [{ ...parent, has_pin: true }, artist];
+    server.trash = [work("gone", { trashed_at: "2026-02-05T10:00:00Z" })];
+    server.pin = "2468";
+    const fetchMock = stubServer(server);
+    renderApp("/trash");
+
+    await userEvent.click(await screen.findByRole("button", { name: t("trash.empty") }));
+    const pad = await screen.findByLabelText(t("pin.ask.current", { name: parent.display_name }));
+    await userEvent.type(pad, "1111{Enter}");
+    expect(await screen.findByText(t("pin.problem.incorrect"))).toBeTruthy();
+    expect(server.trash).toHaveLength(1);
+
+    await userEvent.type(await screen.findByLabelText(t("pin.ask.current", { name: parent.display_name })), "2468{Enter}");
+    expect(await screen.findByText(t("trash.emptied", { count: 1 }))).toBeTruthy();
+    expect(server.trash).toHaveLength(0);
+    const bodies = requests(fetchMock)
+      .filter((request) => request.url === "/api/trash/empty")
+      .map((request) => request.body);
+    expect(bodies).toEqual(['{"pin":"1111"}', '{"pin":"2468"}']);
+  });
+});
+
+describe("switching profiles", () => {
+  test("a grown-up with a PIN is asked for it before the switch", async () => {
+    actAs(artist.id);
+    server.profiles = [{ ...parent, has_pin: true }, artist];
+    server.pin = "2468";
+    stubServer(server);
+    renderApp("/");
+
+    await userEvent.click(await screen.findByRole("button", { name: new RegExp(t("profile.change")) }));
+    await userEvent.click(await screen.findByRole("button", { name: new RegExp(`^${parent.display_name}`) }));
+    await userEvent.type(await screen.findByLabelText(t("pin.ask.switch", { name: parent.display_name })), "0000{Enter}");
+    expect(await screen.findByText(t("pin.problem.incorrect"))).toBeTruthy();
+    expect(getActingProfile()).toBe(artist.id);
+
+    await userEvent.type(await screen.findByLabelText(t("pin.ask.switch", { name: parent.display_name })), "2468{Enter}");
+    await screen.findByRole("button", { name: new RegExp(t("profile.acting", { name: parent.display_name })) });
+    expect(getActingProfile()).toBe(parent.id);
   });
 });
