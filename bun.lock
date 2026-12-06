@@ -33,7 +33,7 @@
         "@testing-library/user-event": "14.6.13",
         "@types/react": "19.3.3",
         "@types/react-dom": "19.3.0",
-        "@vitavision/config-vitest": "0.4.1",
+        "@vitavision/config-vitest": "0.5.0",
         "@vitejs/plugin-react": "6.3.0",
         "happy-dom": "21.0.4",
         "tailwindcss": "4.3.5",
@@ -373,7 +373,7 @@
 
     "@vitavision/config-ts": ["@vitavision/config-ts@0.2.0", "", { "peerDependencies": { "tsdown": "0.23.0", "typescript": "^7.0.2" }, "optionalPeers": ["tsdown"] }, "sha512-Ykf3F3TkDBx/vwO4lczMeHSogzZ5Gphy3aCwedHXfafI457nOZNotH9fDbeWV2qElUgqmuJi+cttE/N5ViO29g=="],
 
-    "@vitavision/config-vitest": ["@vitavision/config-vitest@0.4.1", "", { "peerDependencies": { "@storybook/react-vite": "^10.6.0", "@testing-library/react": "^16.3.0", "@vitejs/plugin-react": "^6.1.1", "@vitest/browser-playwright": "^5.0.2", "@vitest/coverage-v8": "^5.0.2", "vite": "^8.3.1", "vitest": "^5.0.2" }, "optionalPeers": ["@storybook/react-vite", "@vitest/browser-playwright", "@vitest/coverage-v8"] }, "sha512-FvcgxqhmqfcC4D4TGJjJj+oXHsmCtBZisbs7TzmmSuPiNhzXUf8zLChKd9W6Fm3BhTJFhnPQFDlMrSDQS/SQ6Q=="],
+    "@vitavision/config-vitest": ["@vitavision/config-vitest@0.5.0", "", { "peerDependencies": { "@storybook/react-vite": "^10.6.0", "@testing-library/react": "^16.3.0", "@vitejs/plugin-react": "^6.1.1", "@vitest/browser-playwright": "^5.0.2", "@vitest/coverage-v8": "^5.0.2", "vite": "^8.3.1", "vitest": "^5.0.2" }, "optionalPeers": ["@storybook/react-vite", "@vitest/browser-playwright", "@vitest/coverage-v8"] }, "sha512-VvPmzKu/2jJDYCSqXAzFtKq/hcsRu5zEf2LzqNn5CG8kYviDnyS8P5kGgQgihQ3u0ACEo/CRmHetqkiff1MrWQ=="],
 
     "@vitavision/stage2d": ["@vitavision/stage2d@0.17.0", "", { "dependencies": { "@vitavision/ui": "^0.14.3", "lucide-react": "^1.48.0" }, "peerDependencies": { "react": "^19.2.0", "react-dom": "^19.2.0" } }, "sha512-yvoABNMFXS0S4qYDrlnbr2OvEHFxHvWH7iTEsPum1lEepH3PvKPDALeV0z02gEEXAdzaWJpWOTGlyAqIxk6aNg=="],
 
