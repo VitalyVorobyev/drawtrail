@@ -38,7 +38,7 @@ pub struct ArtworkUpload {
     /// Defaults to `paper`.
     origin: Option<Origin>,
     /// `skip`: when this artist already has a work outside the trash with exactly these bytes
-    /// as a page image, nothing is created and that work is answered with `200` (the oldest,
+    /// as a page image (`original`, or `render` for a digital work), nothing is created and that work is answered with `200` (the oldest,
     /// if there are several). Makes an upload safe to retry. Absent or `keep`: a new work
     /// regardless.
     on_duplicate: Option<OnDuplicate>,
@@ -191,11 +191,18 @@ pub async fn create_artwork(
         origin,
         on_duplicate,
     };
-    let (status, artwork_id) = match import::create_artwork(&state, upload, new).await? {
-        Imported::Created(id) => (StatusCode::CREATED, id),
-        Imported::Existing(id) => (StatusCode::OK, id),
+    let (status, artwork) = match import::create_artwork(&state, upload, new).await? {
+        Imported::Created(id) => (
+            StatusCode::CREATED,
+            load_artwork(&state, &id, &acting_profile).await?,
+        ),
+        // Read before the guard goes: emptying the trash at this moment cannot remove the work
+        // between finding it and answering with it.
+        Imported::Existing(id, _no_purge) => (
+            StatusCode::OK,
+            load_artwork(&state, &id, &acting_profile).await?,
+        ),
     };
-    let artwork = load_artwork(&state, &artwork_id, &acting_profile).await?;
     Ok((status, Json(artwork)))
 }
 

@@ -5,7 +5,7 @@ use axum::{
     body::Body,
     http::{Method, Request, StatusCode, header},
 };
-use drawtrail_server::{AppState, app, web::with_web_app};
+use drawtrail_server::{AppState, app, hosts::AllowedHosts, web::with_web_app};
 use http_body_util::BodyExt;
 use tempfile::TempDir;
 use tower::ServiceExt;
@@ -26,6 +26,7 @@ async fn request(router: &axum::Router, method: Method, uri: &str) -> Reply {
     let request = Request::builder()
         .method(method)
         .uri(uri)
+        .header(header::HOST, "127.0.0.1:4780")
         .body(Body::empty())
         .unwrap();
     let response = router.clone().oneshot(request).await.unwrap();
@@ -70,7 +71,7 @@ async fn the_web_app_is_served_with_spa_fallback_next_to_the_api() {
     std::fs::write(root.path().join("drawtrail-outside.txt"), "secret").unwrap();
 
     let state = AppState::open(library.path()).await.unwrap();
-    let router = with_web_app(app(state.clone()), &web);
+    let router = with_web_app(state.clone(), &web);
     let get = |uri: &'static str| request(&router, Method::GET, uri);
 
     // The app itself and every route of the app: index.html, always revalidated.
@@ -166,6 +167,51 @@ async fn the_web_app_is_served_with_spa_fallback_next_to_the_api() {
         assert_eq!(post.status, StatusCode::METHOD_NOT_ALLOWED, "{uri}");
     }
 
+    // A name the server does not answer to gets neither the app nor the API (DNS rebinding);
+    // a name added in `DRAWTRAIL_ALLOWED_HOSTS` gets both.
+    let with_host = |router: &axum::Router, host: &'static str, uri: &'static str| {
+        let request = Request::get(uri)
+            .header(header::HOST, host)
+            .body(Body::empty())
+            .unwrap();
+        let router = router.clone();
+        async move {
+            let response = router.oneshot(request).await.unwrap();
+            let status = response.status();
+            let body = response.into_body().collect().await.unwrap().to_bytes();
+            (status, String::from_utf8_lossy(&body).into_owned())
+        }
+    };
+    for uri in [
+        "/",
+        "/studio",
+        "/sw.js",
+        "/api/health",
+        "/api/artworks",
+        "/api/nope",
+    ] {
+        let (status, body) = with_host(&router, "evil.example:4780", uri).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{uri}");
+        assert_eq!(body, r#"{"code":"host_not_allowed"}"#, "{uri}");
+    }
+    let mut named = state.clone();
+    named.allowed_hosts = AllowedHosts::parse("studio.home.example");
+    let named = with_web_app(named, &web);
+    for uri in ["/", "/api/health"] {
+        assert_eq!(
+            with_host(&named, "studio.home.example", uri).await.0,
+            StatusCode::OK
+        );
+        assert_eq!(
+            with_host(&named, "studio.example.ts.net", uri).await.0,
+            StatusCode::OK
+        );
+        assert_eq!(
+            with_host(&named, "home.example", uri).await.0,
+            StatusCode::FORBIDDEN
+        );
+    }
+
     // Without a web directory the server is the API only.
     let api_only = app(state);
     assert_eq!(
@@ -182,7 +228,7 @@ async fn a_share_that_reaches_the_server_leads_back_into_the_app() {
     let web = TempDir::new().unwrap();
     std::fs::write(web.path().join("index.html"), INDEX).unwrap();
     let state = AppState::open(library.path()).await.unwrap();
-    let router = with_web_app(app(state), web.path());
+    let router = with_web_app(state, web.path());
 
     // A multipart body as the share sheet sends it, with a file of some size.
     let boundary = "drawtrail-test-boundary";
@@ -195,6 +241,7 @@ async fn a_share_that_reaches_the_server_leads_back_into_the_app() {
     let share = Request::builder()
         .method(Method::POST)
         .uri("/share-target")
+        .header(header::HOST, "studio.example.ts.net")
         .header(
             header::CONTENT_TYPE,
             format!("multipart/form-data; boundary={boundary}"),

@@ -178,6 +178,17 @@ pub async fn revision(pool: &SqlitePool) -> Result<String, sqlx::Error> {
     Ok(format!("{SCHEMA_VERSION}.{epoch}.{counter}"))
 }
 
+/// Starts a new line of revisions. A primary does this at every start: a database put back
+/// from a backup (an update rolled back) counts up again from an older value, and must not
+/// repeat a revision a replica already took with other rows. The cost is one full pull per
+/// restart of the primary. A replica keeps its epoch, so its own restart costs nothing.
+pub async fn renew_revision_epoch(pool: &SqlitePool) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE library_revision SET epoch = lower(hex(randomblob(16))) WHERE id = 1")
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
 /// Opens an existing database for reading only: nothing is created, migrated or written.
 /// Safe next to a running server. For the command-line tools.
 pub async fn open_read_only(path: &Path) -> Result<SqlitePool, sqlx::Error> {
@@ -402,5 +413,31 @@ mod tests {
         listed.sort();
         assert_eq!(listed, in_schema, "add new tables to CONTENT_TABLES");
         assert!(is_pristine(&pool).await.unwrap());
+    }
+
+    /// A replicated table without its triggers would change without moving the revision, and
+    /// a replica would never fetch the change.
+    #[tokio::test]
+    async fn every_replicated_table_moves_the_revision() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = open(&dir.path().join("test.sqlite")).await.unwrap();
+        let triggers: Vec<(String, String)> = sqlx::query_as(
+            "SELECT tbl_name, sql FROM sqlite_master WHERE type = 'trigger' \
+             AND sql LIKE '%UPDATE library_revision SET counter = counter + 1%'",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        for table in std::iter::once("library").chain(CONTENT_TABLES) {
+            for event in ["INSERT", "UPDATE", "DELETE"] {
+                let found = triggers.iter().any(|(on, sql)| {
+                    on == table && sql.contains(&format!("AFTER {event} ON \"{table}\""))
+                });
+                assert!(
+                    found,
+                    "{table} has no {event} trigger for library_revision: add one in a migration"
+                );
+            }
+        }
     }
 }

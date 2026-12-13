@@ -10,6 +10,7 @@
 
 use std::path::{Path, PathBuf};
 
+use axum::handler::Handler;
 use axum::{
     Router,
     extract::Request,
@@ -22,7 +23,7 @@ use axum::{
 use futures_util::StreamExt;
 use tower::ServiceExt;
 
-use crate::error::ApiError;
+use crate::{api::app, error::ApiError, hosts::refuse_unknown_hosts, state::AppState};
 use tower_http::services::{ServeDir, ServeFile};
 
 /// Vite puts files with a content hash in their name here; they never change.
@@ -40,10 +41,17 @@ const SHARE_FAILED_LOCATION: &str = "/?shared=failed";
 const IMMUTABLE: HeaderValue = HeaderValue::from_static("public, max-age=31536000, immutable");
 const REVALIDATE: HeaderValue = HeaderValue::from_static("no-cache");
 
-/// Adds the web app in `web_dir` to the API router. Unknown `/api` paths keep their JSON 404.
-pub fn with_web_app(api: Router, web_dir: &Path) -> Router {
+/// The API router with the web app in `web_dir` next to it. Unknown `/api` paths keep their
+/// JSON 404. The app's files are refused, like the API, to a host the server does not answer
+/// to.
+pub fn with_web_app(state: AppState, web_dir: &Path) -> Router {
     let web_dir = web_dir.to_path_buf();
-    api.fallback(move |request: Request| serve(web_dir.clone(), request))
+    let files = move |request: Request| serve(web_dir.clone(), request);
+    let allowed_hosts = state.allowed_hosts.clone();
+    app(state).fallback(files.layer(axum::middleware::from_fn_with_state(
+        allowed_hosts,
+        refuse_unknown_hosts,
+    )))
 }
 
 async fn serve(web_dir: PathBuf, request: Request) -> Response {

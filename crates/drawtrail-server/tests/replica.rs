@@ -569,6 +569,21 @@ async fn snapshots_are_consistent_while_the_primary_is_written_to() {
     }
     writer.await.unwrap();
     assert!(sizes.windows(2).all(|pair| pair[0] <= pair[1]), "{sizes:?}");
+
+    // Several replicas asking at once each get a whole snapshot of their own.
+    let asked: Vec<_> = (0..4)
+        .map(|_| {
+            let primary = primary.clone();
+            tokio::spawn(async move { get(&primary, "/api/sync/snapshot").await })
+        })
+        .collect();
+    for (n, reply) in asked.into_iter().enumerate() {
+        let reply = reply.await.unwrap();
+        assert_eq!(reply.status, StatusCode::OK);
+        let path = scratch.path().join(format!("parallel-{n}.sqlite"));
+        std::fs::write(&path, &reply.body).unwrap();
+        db::prepare_snapshot(&path).await.expect("a sound snapshot");
+    }
     primary.derivatives.idle().await;
     // Nothing of a snapshot stays behind on the primary.
     assert!(staging_is_empty(primary_dir.path()));
@@ -789,11 +804,17 @@ async fn the_revision_moves_with_every_change_to_the_rows() {
         changed(&mut seen, revision(&state).await);
     }
 
-    // It survives a restart, and another library never has the same one.
+    // It stays put while the server runs. A restart starts a new line, so a database put back
+    // from a backup never repeats a revision with other rows; another library never has the
+    // same one either.
     let last = seen.last().unwrap().clone();
+    assert_eq!(revision(&state).await, last);
     state.close().await;
     let state = open(&dir).await;
-    assert_eq!(revision(&state).await, last);
+    changed(&mut seen, revision(&state).await);
+    let after_restart = revision(&state).await;
+    get(&state, "/api/artworks").await.expect(StatusCode::OK);
+    assert_eq!(revision(&state).await, after_restart);
     let other = TempDir::new().unwrap();
     let other = open(&other).await;
     assert_ne!(revision(&other).await, revision(&state).await);

@@ -35,6 +35,12 @@ const CORRECTED_PREFIX: &str = "corrected-";
 /// How many images are decoded at once.
 const CONCURRENCY: usize = 2;
 
+/// How many `sips -g` measure a HEIC at once, and for how long at most.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const SIPS_AT_ONCE: usize = 2;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const SIPS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Variant {
     /// Grid thumbnail.
@@ -278,16 +284,25 @@ const fn oriented((width, height): (u32, u32), swap: bool) -> (u32, u32) {
 /// and its JPEG conversion keeps 80×40 pixels with the turn as EXIF orientation). So the turn
 /// is read from the file's `irot` box, the transform HEIF makes mandatory and the one macOS
 /// applies, and a quarter or three-quarter turn swaps the axes, as for any other image.
+///
+/// At most [`SIPS_AT_ONCE`] of these run at a time, each for at most [`SIPS_TIMEOUT`]; one
+/// that takes longer is killed and the picture is kept unmeasured, like any image that cannot
+/// be measured.
 #[cfg(target_os = "macos")]
 async fn heic_dimensions(path: &Path) -> Result<(u32, u32), DerivativeError> {
-    let output = tokio::process::Command::new("/usr/bin/sips")
+    static SIPS: Semaphore = Semaphore::const_new(SIPS_AT_ONCE);
+    let _slot = SIPS.acquire().await.expect("semaphore is open");
+    let run = tokio::process::Command::new("/usr/bin/sips")
         .args(["-g", "pixelWidth", "-g", "pixelHeight"])
         .arg(path)
         .stdin(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
+        // Dropping the future on timeout kills the process.
         .kill_on_drop(true)
-        .output()
-        .await?;
+        .output();
+    let output = tokio::time::timeout(SIPS_TIMEOUT, run)
+        .await
+        .map_err(|_| DerivativeError::Undecodable)??;
     if !output.status.success() {
         return Err(DerivativeError::Undecodable);
     }

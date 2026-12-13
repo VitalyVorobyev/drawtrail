@@ -9,6 +9,7 @@
 
 use serde::{Deserialize, Serialize};
 use sqlx::SqliteConnection;
+use tokio::sync::OwnedRwLockReadGuard;
 use utoipa::ToSchema;
 
 use crate::{db, derivatives, error::ApiError, media::StagedFile, state::AppState};
@@ -190,12 +191,14 @@ async fn measure(upload: &Upload) -> Option<(u32, u32)> {
 }
 
 /// What [`create_artwork`] did.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug)]
 pub enum Imported {
     /// A new artwork with this ID.
     Created(String),
-    /// Nothing: with [`OnDuplicate::Skip`], this artwork already has the bytes.
-    Existing(String),
+    /// Nothing: with [`OnDuplicate::Skip`], this artwork already has the bytes. The guard keeps
+    /// the trash from being emptied until it is dropped, so the caller can still read the work
+    /// it answers with.
+    Existing(String, OwnedRwLockReadGuard<()>),
 }
 
 /// Creates a one-page artwork from a staged image, or, with [`OnDuplicate::Skip`], finds the
@@ -207,7 +210,7 @@ pub async fn create_artwork(
 ) -> Result<Imported, ApiError> {
     let dimensions = measure(&upload).await;
     // Held until the row exists, so the file cannot be removed as unreferenced in between.
-    let _importing = state.store_lock.read().await;
+    let importing = state.store_lock.clone().read_owned().await;
     // When the bytes are already in a work, the store has them and this is a no-op that only
     // removes the staged copy.
     let stored = store(state, upload).await?;
@@ -220,7 +223,7 @@ pub async fn create_artwork(
         && let Some(existing) = live_work_with(&mut tx, &stored.sha256, &new.artist_id).await?
     {
         tx.rollback().await?;
-        return Ok(Imported::Existing(existing));
+        return Ok(Imported::Existing(existing, importing));
     }
     let artwork_id = db::new_id();
     let page_id = db::new_id();
@@ -262,6 +265,7 @@ pub async fn create_artwork(
     state
         .derivatives
         .queue(stored.sha256, stored.meta.mime_type.to_owned());
+    drop(importing);
     Ok(Imported::Created(artwork_id))
 }
 

@@ -3642,7 +3642,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/OnDuplicate",
-                "description": "`skip`: when this artist already has a work outside the trash with exactly these bytes\nas a page image, nothing is created and that work is answered with `200` (the oldest,\nif there are several). Makes an upload safe to retry. Absent or `keep`: a new work\nregardless."
+                "description": "`skip`: when this artist already has a work outside the trash with exactly these bytes\nas a page image (`original`, or `render` for a digital work), nothing is created and that work is answered with `200` (the oldest,\nif there are several). Makes an upload safe to retry. Absent or `keep`: a new work\nregardless."
               },
               {
                 "type": "null"

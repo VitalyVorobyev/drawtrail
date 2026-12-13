@@ -27,7 +27,7 @@ use sqlx::SqlitePool;
 use utoipa::OpenApi;
 use uuid::Uuid;
 
-use crate::{db, error::ApiError, state::AppState};
+use crate::{db, error::ApiError, hosts, state::AppState};
 
 /// Largest accepted request body: phone photos and project files, streamed to disk.
 pub const MAX_UPLOAD_BYTES: usize = 512 * 1024 * 1024;
@@ -122,6 +122,12 @@ pub fn app(state: AppState) -> Router {
         ))
         // Before the replica's refusal: a foreign page learns nothing about this server.
         .layer(axum::middleware::from_fn(refuse_foreign_origins))
+        // Every request, reads too: a name this server does not answer to is refused (DNS
+        // rebinding).
+        .layer(axum::middleware::from_fn_with_state(
+            state.allowed_hosts.clone(),
+            hosts::refuse_unknown_hosts,
+        ))
         // Outermost, so refusals are logged too.
         .layer(axum::middleware::from_fn(request_log::log_request));
     Router::new().nest("/api", api).with_state(state)

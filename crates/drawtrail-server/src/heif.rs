@@ -8,28 +8,39 @@
 
 use std::{
     fs::File,
-    io::{self, Read, Seek, SeekFrom},
+    io::{self, BufReader, Read},
     path::Path,
 };
 
 /// A `meta` box larger than this is not read. Real ones are a few kilobytes.
 const MAX_META_BYTES: u64 = 4 * 1024 * 1024;
 
+/// Top-level boxes looked at before giving up. Real files have three or four.
+const MAX_TOP_LEVEL_BOXES: usize = 1024;
+
 /// True when the primary image of the HEIF file at `path` is turned by 90 or 270 degrees, so
 /// that its displayed width is its stored height.
 pub fn quarter_turned(path: &Path) -> io::Result<bool> {
-    let mut file = File::open(path)?;
+    let mut file = BufReader::new(File::open(path)?);
     Ok(read_meta(&mut file)?.is_some_and(|meta| primary_quarter_turned(&meta)))
 }
 
-/// The payload of the top-level `meta` box, if there is one of a sensible size.
-fn read_meta(file: &mut (impl Read + Seek)) -> io::Result<Option<Vec<u8>>> {
-    loop {
+/// Reads exactly `buffer.len()` bytes; `false` when the file ends first.
+fn read_full(file: &mut impl Read, buffer: &mut [u8]) -> io::Result<bool> {
+    match file.read_exact(buffer) {
+        Ok(()) => Ok(true),
+        Err(err) if err.kind() == io::ErrorKind::UnexpectedEof => Ok(false),
+        Err(err) => Err(err),
+    }
+}
+
+/// The payload of the top-level `meta` box, if there is one of a sensible size. A file that
+/// ends in the middle of a box header, or has too many boxes, has none.
+fn read_meta(file: &mut BufReader<File>) -> io::Result<Option<Vec<u8>>> {
+    for _ in 0..MAX_TOP_LEVEL_BOXES {
         let mut header = [0u8; 8];
-        match file.read_exact(&mut header) {
-            Ok(()) => {}
-            Err(err) if err.kind() == io::ErrorKind::UnexpectedEof => return Ok(None),
-            Err(err) => return Err(err),
+        if !read_full(file, &mut header)? {
+            return Ok(None);
         }
         let size = u64::from(u32::from_be_bytes([
             header[0], header[1], header[2], header[3],
@@ -41,7 +52,9 @@ fn read_meta(file: &mut (impl Read + Seek)) -> io::Result<Option<Vec<u8>>> {
             0 => (8 + MAX_META_BYTES, 8),
             1 => {
                 let mut large = [0u8; 8];
-                file.read_exact(&mut large)?;
+                if !read_full(file, &mut large)? {
+                    return Ok(None);
+                }
                 (u64::from_be_bytes(large), 16)
             }
             size => (size, 8),
@@ -60,8 +73,9 @@ fn read_meta(file: &mut (impl Read + Seek)) -> io::Result<Option<Vec<u8>>> {
         let Ok(skip) = i64::try_from(payload_len) else {
             return Ok(None);
         };
-        file.seek(SeekFrom::Current(skip))?;
+        file.seek_relative(skip)?;
     }
+    Ok(None)
 }
 
 /// The boxes laid one after another in `data`: type and payload. Stops at the first box whose
@@ -205,8 +219,19 @@ mod tests {
         out
     }
 
-    /// A HEIF file whose primary item 1 has the properties `ipco` lists at `associated`.
+    /// A HEIF file: `ftyp`, picture data, then the `meta` box of [`meta_box`].
     fn heif(primary: u16, irot: u8, associated: &[(u16, &[u8])]) -> Vec<u8> {
+        [
+            boxed(b"ftyp", b"heic\0\0\0\0mif1heic"),
+            boxed(b"mdat", &[9; 100]),
+            meta_box(primary, irot, associated),
+        ]
+        .concat()
+    }
+
+    /// A `meta` box: primary item `primary`; `ipco` holds `ispe` (index 1) and `irot` (index
+    /// 2); `associated` gives each item's property indices as `ipma` stores them.
+    fn meta_box(primary: u16, irot: u8, associated: &[(u16, &[u8])]) -> Vec<u8> {
         let pitm = boxed(
             b"pitm",
             &[&[0, 0, 0, 0][..], &primary.to_be_bytes()].concat(),
@@ -223,13 +248,7 @@ mod tests {
             ipma.extend_from_slice(indices);
         }
         let iprp = boxed(b"iprp", &[ipco, boxed(b"ipma", &ipma)].concat());
-        let meta = boxed(b"meta", &[&[0, 0, 0, 0][..], &pitm, &iprp].concat());
-        [
-            boxed(b"ftyp", b"heic\0\0\0\0mif1heic"),
-            boxed(b"mdat", &[9; 100]),
-            meta,
-        ]
-        .concat()
+        boxed(b"meta", &[&[0, 0, 0, 0][..], &pitm, &iprp].concat())
     }
 
     fn turned(bytes: &[u8]) -> bool {
@@ -255,6 +274,34 @@ mod tests {
     fn a_turn_of_another_item_does_not_count() {
         assert!(!turned(&heif(1, 1, &[(1, &[0x01]), (2, &[0x02])])));
         assert!(turned(&heif(2, 1, &[(1, &[0x01]), (2, &[0x02])])));
+    }
+
+    #[test]
+    fn a_file_cut_off_in_a_large_box_header_is_not_turned() {
+        // `size` 1 announces a 64-bit size that never comes.
+        let mut cut = boxed(b"ftyp", b"heic\0\0\0\0mif1heic");
+        cut.extend_from_slice(&[0, 0, 0, 1]);
+        cut.extend_from_slice(b"mdat");
+        cut.extend_from_slice(&[0, 0, 0]);
+        assert!(!turned(&cut));
+        // A large-size box that is whole is skipped like any other.
+        let mut large = boxed(b"ftyp", b"heic\0\0\0\0mif1heic");
+        large.extend_from_slice(&[0, 0, 0, 1]);
+        large.extend_from_slice(b"mdat");
+        large.extend_from_slice(&(16u64 + 10).to_be_bytes());
+        large.extend_from_slice(&[7; 10]);
+        large.extend_from_slice(&meta_box(1, 1, &[(1, &[0x82])]));
+        assert!(turned(&large));
+    }
+
+    #[test]
+    fn only_so_many_top_level_boxes_are_walked() {
+        let meta = meta_box(1, 1, &[(1, &[0x82])]);
+        let filler = boxed(b"free", &[]);
+        let near = [filler.repeat(MAX_TOP_LEVEL_BOXES - 1), meta.clone()].concat();
+        assert!(turned(&near));
+        let far = [filler.repeat(MAX_TOP_LEVEL_BOXES * 2), meta].concat();
+        assert!(!turned(&far));
     }
 
     #[test]

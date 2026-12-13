@@ -11,6 +11,7 @@ use common::*;
 use drawtrail_server::AppState;
 use serde_json::{Value, json};
 use tempfile::TempDir;
+use tower::ServiceExt;
 
 #[tokio::test]
 async fn first_start_creates_the_library_and_a_restart_leaves_it_unchanged() {
@@ -1053,4 +1054,135 @@ async fn writes_from_a_page_of_another_site_are_refused() {
         .body(Body::empty())
         .unwrap();
     send(&state, read).await.expect(StatusCode::OK);
+}
+
+#[tokio::test]
+async fn requests_to_a_name_the_server_does_not_answer_to_are_refused() {
+    let dir = TempDir::new().unwrap();
+    let state = open(&dir).await;
+    let refused = |reply: Reply| reply.expect_error(StatusCode::FORBIDDEN, "host_not_allowed");
+
+    // DNS rebinding: a page at evil.example:4780, its name pointed at this machine, sends a
+    // matching Origin and Host. Its host is not one of the server's names.
+    let rebound = Request::post("/api/profiles")
+        .header(header::HOST, "evil.example:4780")
+        .header(header::ORIGIN, "http://evil.example:4780")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            json!({ "display_name": "Generated", "kind": "child" }).to_string(),
+        ))
+        .unwrap();
+    refused(send(&state, rebound).await);
+    // Reads too, the health check included: the page must not read the library either.
+    for uri in [
+        "/api/health",
+        "/api/profiles",
+        "/api/artworks",
+        "/api/export",
+    ] {
+        let read = Request::get(uri)
+            .header(header::HOST, "evil.example:4780")
+            .body(Body::empty())
+            .unwrap();
+        refused(send(&state, read).await);
+    }
+    // A proxy that forwards a foreign name is refused as well, even with an allowed Host.
+    let forwarded = Request::get("/api/profiles")
+        .header(header::HOST, "127.0.0.1:4780")
+        .header("x-forwarded-host", "studio.example.ts.net, evil.example")
+        .body(Body::empty())
+        .unwrap();
+    refused(send(&state, forwarded).await);
+    // No host at all (HTTP/1.0) says nothing about where the request was meant to go.
+    let response = drawtrail_server::app(state.clone())
+        .oneshot(Request::get("/api/health").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+
+    // The names it does answer to.
+    for host in [
+        "127.0.0.1:4780",
+        "localhost:5173",
+        "[::1]:4780",
+        "192.168.1.20:4780",
+        "studio.example.ts.net",
+        "macbook.local:4780",
+    ] {
+        let read = Request::get("/api/health")
+            .header(header::HOST, host)
+            .body(Body::empty())
+            .unwrap();
+        send(&state, read).await.expect(StatusCode::OK);
+    }
+    assert_eq!(
+        get(&state, "/api/profiles")
+            .await
+            .json()
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+/// A retry that meets the trash being emptied gets a work that exists, with its file: the one
+/// it found (still readable when answered) or a new one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn skip_racing_an_emptied_trash_answers_a_work_that_exists() {
+    let dir = TempDir::new().unwrap();
+    let state = open(&dir).await;
+    let artist = default_profile(&state).await;
+    for round in 0..12u32 {
+        let source = png(30 + round, 30);
+        let hash = sha256_hex(&source);
+        let first = upload_skipping(&state, &artist, &source)
+            .await
+            .expect(StatusCode::CREATED);
+        let purge = {
+            let (state, uri) = (state.clone(), format!("/api/artworks/{}", id(&first)));
+            tokio::spawn(async move {
+                call(&state, Method::DELETE, &uri, None, None)
+                    .await
+                    .expect(StatusCode::OK);
+                call(
+                    &state,
+                    Method::POST,
+                    "/api/trash/empty",
+                    None,
+                    Some(json!({})),
+                )
+                .await
+                .expect(StatusCode::OK);
+            })
+        };
+        let retry = {
+            let (state, artist, source) = (state.clone(), artist.clone(), source.clone());
+            tokio::spawn(async move { upload_skipping(&state, &artist, &source).await })
+        };
+        let reply = retry.await.unwrap();
+        purge.await.unwrap();
+        let body = reply.json();
+        match reply.status {
+            // The work it found, read before the trash could be emptied.
+            StatusCode::OK => assert_eq!(body["id"], first["id"], "round {round}"),
+            // Found nothing alive: a new work, whose file survived the emptying.
+            StatusCode::CREATED => {
+                assert_ne!(body["id"], first["id"]);
+                get(&state, &format!("/api/artworks/{}", id(&body)))
+                    .await
+                    .expect(StatusCode::OK);
+                assert_eq!(
+                    get(&state, &format!("/api/media/{hash}/original"))
+                        .await
+                        .body,
+                    source,
+                    "round {round}"
+                );
+            }
+            other => panic!("round {round}: {other} {body}"),
+        }
+    }
+    state.derivatives.idle().await;
+    assert_eq!(files_under(&dir.path().join("staging")).len(), 0);
 }
