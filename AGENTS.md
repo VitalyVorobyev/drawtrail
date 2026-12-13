@@ -1,6 +1,6 @@
 # Working in this repository
 
-Read `README.md`, then `docs/PRODUCT.md`, `docs/DOMAIN_MODEL.md`, `docs/SYSTEM_DESIGN.md` and the ADR index before changing code. Work comes from `docs/BACKLOG.md`, in milestone order.
+Read `README.md`, then `docs/PRODUCT.md`, `docs/DOMAIN_MODEL.md`, `docs/SYSTEM_DESIGN.md` and the ADR index before changing code. Work comes from `docs/BACKLOG.md`, in the order it lists.
 
 ## Non-negotiables
 
