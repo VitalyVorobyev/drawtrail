@@ -1,218 +1,225 @@
-import { describe, expect, test, vi } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 
-import { CaptureSession, defaultCaptureArtist } from "./captureSession";
-import type { CaptureCalls, CaptureFields } from "./captureSession";
+import { ApiError } from "../../api/errors";
+import type { ArtworkDetail } from "../../api/types";
+import { MemoryOutboxStore } from "../../outbox/outboxStore";
+import { UploadQueue } from "../../outbox/uploadQueue";
+import type { SendRequest, Sent } from "../../outbox/uploadQueue";
+import { detailOf, work } from "../../test/harness";
+import { CaptureSession } from "./captureSession";
+import type { CaptureFields } from "./captureSession";
 
-interface Work {
-  id: string;
-  pages: string[];
-  title: string;
-  artistId: string;
+function photo(name: string): File {
+  return new File([name], name, { type: "image/jpeg" });
 }
 
-interface Deferred<T> {
-  resolve: (value: T) => void;
-  reject: (reason: unknown) => void;
+const settle = async () => {
+  for (let index = 0; index < 5; index += 1) await new Promise<void>((resolve) => setTimeout(resolve, 0));
+};
+
+interface Call {
+  request: SendRequest;
+  resolve: (sent: Sent) => void;
+  reject: (error: unknown) => void;
 }
 
-function file(name: string): File {
-  return new File(["x"], name, { type: "image/jpeg" });
-}
+const engines: UploadQueue[] = [];
+afterEach(() => {
+  for (const engine of engines.splice(0)) engine.dispose();
+});
 
-const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
-
-/** A stand-in server whose every answer is released by the test. */
-function setup(artistId = "mika") {
-  const pending: { kind: string; name: string; work: Deferred<Work>; progress?: (fraction: number) => void }[] = [];
-  let stored: Work | null = null;
-  const wait = (kind: string, name: string, progress?: (fraction: number) => void) =>
-    new Promise<Work>((resolve, reject) => {
-      pending.push({ kind, name, work: { resolve, reject }, ...(progress ? { progress } : {}) });
-    });
-  const onDetail = vi.fn<(detail: Work, created: boolean) => void>();
-  const calls: CaptureCalls<Work> = {
-    createArtwork: (photo, artist, onProgress) =>
-      wait("create", photo.name, onProgress).then((work) => {
-        stored = { ...work, artistId: artist };
-        return stored;
+/** A capture over the real outbox engine, with a studio whose every answer the test releases. */
+async function setup(artistId = "mika") {
+  const calls: Call[] = [];
+  let stored: ArtworkDetail | null = null;
+  const patches: { id: string; change: unknown }[] = [];
+  const engine = new UploadQueue({
+    store: new MemoryOutboxStore(true),
+    send: (request) =>
+      new Promise<Sent>((resolve, reject) => {
+        calls.push({ request, resolve, reject });
       }),
-    addPage: (_id, photo, onProgress) =>
-      wait("page", photo.name, onProgress).then(() => {
-        stored = { ...(stored as Work), pages: [...(stored as Work).pages, photo.name] };
-        return stored;
-      }),
-    saveFields: (_id, fields: Partial<CaptureFields>) =>
-      wait("fields", JSON.stringify(fields)).then(() => {
-        stored = { ...(stored as Work), ...fields };
-        return stored;
-      }),
-    idOf: (work) => work.id,
-    onDetail,
+    patch: (id, change) => {
+      patches.push({ id, change });
+      stored = { ...(stored as ArtworkDetail), ...(change.title === undefined ? {} : { title: change.title }) };
+      return Promise.resolve(stored);
+    },
+    retryDelayMs: () => 60_000,
+  });
+  engines.push(engine);
+  await settle();
+  const saveFields = vi.fn((_id: string, fields: Partial<CaptureFields>) => {
+    stored = {
+      ...(stored as ArtworkDetail),
+      ...(fields.title === undefined ? {} : { title: fields.title }),
+      ...(fields.artistId === undefined ? {} : { artist_id: fields.artistId }),
+    };
+    return Promise.resolve(stored);
+  });
+  const session = new CaptureSession(engine, { saveFields }, artistId, "parent");
+  /** The studio takes the next waiting photo: a new work, or a page at its end. */
+  const release = async () => {
+    const call = calls.shift();
+    if (!call) throw new Error("nothing is waiting");
+    const { target } = call.request;
+    if (target.kind === "work") {
+      stored = { ...detailOf(work("w1")), artist_id: target.artistId, title: null };
+    } else {
+      const current = stored as ArtworkDetail;
+      stored = {
+        ...current,
+        pages: [...current.pages, { ...(current.pages[0] as ArtworkDetail["pages"][number]), id: call.request.file.name }],
+      };
+    }
+    call.resolve({ status: 201, detail: stored });
+    await settle();
+    return call;
   };
-  const session = new CaptureSession(calls, artistId);
-  const release = () => {
-    const next = pending.shift();
-    if (!next) throw new Error("nothing is waiting");
-    next.work.resolve({ id: "w1", pages: [next.name], title: "", artistId });
-    return next;
+  const fail = async (error: unknown) => {
+    calls.shift()?.reject(error);
+    await settle();
   };
-  const fail = (reason: unknown) => pending.shift()?.work.reject(reason);
-  return { session, pending, release, fail, onDetail, stored: () => stored };
+  return { session, engine, calls, release, fail, saveFields, patches, stored: () => stored };
 }
 
 describe("CaptureSession", () => {
   test("starts empty and is saved once the first photo is stored", async () => {
-    const { session, pending, release, onDetail } = setup();
+    const { session, calls, release } = await setup();
     expect(session.getSnapshot().phase).toBe("empty");
 
-    session.add(file("a.jpg"));
+    session.add(photo("a.jpg"), "blob:local");
+    await settle();
     expect(session.getSnapshot().phase).toBe("saving");
-    expect(session.getSnapshot().shots.map((shot) => shot.status)).toEqual(["uploading"]);
-    expect(pending.map((call) => call.kind)).toEqual(["create"]);
+    expect(session.getSnapshot().shots.map((shot) => [shot.status, shot.previewUrl])).toEqual([["uploading", "blob:local"]]);
+    expect(calls[0]?.request.target).toEqual({ kind: "work", artistId: "mika" });
+    expect(calls[0]?.request.actingId).toBe("parent");
 
-    pending[0]?.progress?.(0.4);
+    calls[0]?.request.onProgress(0.4);
     expect(session.getSnapshot().shots[0]?.progress).toBe(0.4);
 
-    release();
-    await settle();
+    await release();
     expect(session.getSnapshot().phase).toBe("saved");
     expect(session.getSnapshot().detail?.id).toBe("w1");
-    expect(onDetail).toHaveBeenCalledWith(expect.objectContaining({ id: "w1" }), true);
   });
 
   test("later photos become pages of the same work, one at a time and in the order taken", async () => {
-    const { session, pending, release, stored } = setup();
-    session.add(file("a.jpg"));
-    session.add(file("b.jpg"));
-    session.add(file("c.jpg"));
+    const { session, calls, release, stored } = await setup();
+    session.add(photo("a.jpg"));
+    session.add(photo("b.jpg"));
+    session.add(photo("c.jpg"));
+    await settle();
     // Nothing overtakes the photo that creates the work.
-    expect(pending.map((call) => `${call.kind}:${call.name}`)).toEqual(["create:a.jpg"]);
-    release();
-    await settle();
-    expect(pending.map((call) => `${call.kind}:${call.name}`)).toEqual(["page:b.jpg"]);
-    release();
-    await settle();
-    release();
-    await settle();
-    expect(stored()?.pages).toEqual(["a.jpg", "b.jpg", "c.jpg"]);
+    expect(calls.map((call) => call.request.file.name)).toEqual(["a.jpg"]);
+    await release();
+    expect(calls.map((call) => [call.request.file.name, call.request.target])).toEqual([
+      ["b.jpg", { kind: "page", artworkId: "w1", label: null }],
+    ]);
+    await release();
+    await release();
+    expect(stored()?.pages.map((page) => page.id)).toEqual(["page-1", "b.jpg", "c.jpg"]);
     expect(session.getSnapshot().phase).toBe("saved");
   });
 
-  test("a title typed before the work exists is sent once it does, trimmed, and only the last version", async () => {
-    const { session, pending, release, stored } = setup();
-    session.add(file("a.jpg"));
+  test("a name typed before the work exists rides with the waiting photo and is sent once the work exists", async () => {
+    const { session, release, patches, saveFields } = await setup();
+    session.add(photo("a.jpg"));
     session.setTitle("Dra");
     session.setTitle("  Dragon ");
-    expect(pending.map((call) => call.kind)).toEqual(["create"]);
-    release();
     await settle();
-    expect(pending.map((call) => `${call.kind}:${call.name}`)).toEqual([`fields:{"title":"Dragon"}`]);
-    expect(session.getSnapshot().phase).toBe("saving");
-    release();
-    await settle();
-    expect(stored()?.title).toBe("Dragon");
+    await release();
+    expect(patches).toEqual([{ id: "w1", change: { title: "Dragon" } }]);
+    expect(saveFields).not.toHaveBeenCalled();
+    expect(session.getSnapshot().detail?.title).toBe("Dragon");
     expect(session.getSnapshot().phase).toBe("saved");
   });
 
-  test("the artist chosen before the upload goes with it; a later change is sent afterwards", async () => {
-    const { session, pending, release, stored } = setup("sam");
+  test("the artist chosen before the upload goes with it; a later change is sent to the work", async () => {
+    const { session, calls, release, saveFields } = await setup("sam");
     session.setArtist("mika");
-    session.add(file("a.jpg"));
-    release();
+    session.add(photo("a.jpg"));
     await settle();
-    expect(stored()?.artistId).toBe("mika");
-    expect(pending).toHaveLength(0);
+    expect(calls[0]?.request.target).toEqual({ kind: "work", artistId: "mika" });
+    await release();
 
     session.setArtist("sam");
-    expect(pending.map((call) => call.name)).toEqual([`{"artistId":"sam"}`]);
-    release();
     await settle();
+    expect(saveFields).toHaveBeenCalledWith("w1", { artistId: "sam" });
+    expect(session.getSnapshot().detail?.artist_id).toBe("sam");
     expect(session.getSnapshot().phase).toBe("saved");
   });
 
-  test("a failed photo stops the line, keeps its error, and retry carries on from it", async () => {
-    const { session, pending, release, fail, stored } = setup();
-    session.add(file("a.jpg"));
-    session.add(file("b.jpg"));
-    const boom = new Error("offline");
-    fail(boom);
+  test("no answer from the studio: the photos are held on the device, and retry sends them at once", async () => {
+    const { session, calls, release, fail, stored } = await setup();
+    session.add(photo("a.jpg"));
+    session.add(photo("b.jpg"));
     await settle();
-    expect(session.getSnapshot().phase).toBe("failed");
-    expect(session.getSnapshot().shots.map((shot) => shot.status)).toEqual(["failed", "queued"]);
-    expect(session.getSnapshot().shots[0]?.error).toBe(boom);
-    expect(pending).toHaveLength(0);
+    await fail(new ApiError(0, "network"));
+    expect(session.getSnapshot().phase).toBe("held");
+    expect(await session.settled()).toMatchObject({ phase: "held" });
+    expect(calls).toHaveLength(0);
 
     session.retry();
-    expect(pending.map((call) => `${call.kind}:${call.name}`)).toEqual(["create:a.jpg"]);
-    release();
     await settle();
-    release();
-    await settle();
-    expect(stored()?.pages).toEqual(["a.jpg", "b.jpg"]);
+    expect(calls.map((call) => call.request.file.name)).toEqual(["a.jpg"]);
+    await release();
+    await release();
+    expect(stored()?.pages).toHaveLength(2);
     expect(session.getSnapshot().phase).toBe("saved");
   });
 
-  test("a title that cannot be saved shows as failed and is tried again on retry", async () => {
-    const { session, release, fail } = setup();
-    session.add(file("a.jpg"));
-    release();
+  test("a photo the studio refuses shows as failed, with its reason", async () => {
+    const { session, fail } = await setup();
+    session.add(photo("a.jpg"));
     await settle();
+    const refusal = new ApiError(415, "unsupported_media_type");
+    await fail(refusal);
+    expect(session.getSnapshot().phase).toBe("failed");
+    expect(session.getSnapshot().shots[0]?.error).toBe(refusal);
+  });
+
+  test("a change that cannot be saved shows as failed and is tried again on retry", async () => {
+    const { session, release, saveFields } = await setup();
+    session.add(photo("a.jpg"));
+    await settle();
+    await release();
+    saveFields.mockRejectedValueOnce(new ApiError(0, "network"));
     session.setTitle("Dragon");
-    fail(new Error("offline"));
     await settle();
     expect(session.getSnapshot().phase).toBe("failed");
     session.retry();
-    release();
     await settle();
     expect(session.getSnapshot().phase).toBe("saved");
+    expect(session.getSnapshot().detail?.title).toBe("Dragon");
   });
 
   test("settled waits for everything in flight", async () => {
-    const { session, release } = setup();
-    session.add(file("a.jpg"));
-    session.add(file("b.jpg"));
+    const { session, release } = await setup();
+    session.add(photo("a.jpg"));
+    session.add(photo("b.jpg"));
+    await settle();
     let done = false;
     const waiting = session.settled().then((state) => {
       done = true;
       return state;
     });
-    release();
-    await settle();
+    await release();
     expect(done).toBe(false);
-    release();
+    await release();
     expect((await waiting).phase).toBe("saved");
-    expect((await session.settled()).phase).toBe("saved");
   });
 
-  test("tells subscribers about every change with a new snapshot", () => {
-    const { session } = setup();
+  test("tells subscribers about every change with a new snapshot, until disposed", async () => {
+    const { session, calls } = await setup();
     const seen: unknown[] = [];
     const stop = session.subscribe(() => seen.push(session.getSnapshot()));
-    session.add(file("a.jpg"), "blob:local");
+    session.add(photo("a.jpg"), "blob:local");
+    await settle();
     expect(seen.length).toBeGreaterThan(0);
     expect(new Set(seen).size).toBe(seen.length);
-    expect(session.getSnapshot().shots[0]?.previewUrl).toBe("blob:local");
     stop();
+    session.dispose();
     const count = seen.length;
-    session.setTitle("x");
+    calls[0]?.request.onProgress(0.5);
     expect(seen).toHaveLength(count);
-  });
-});
-
-describe("defaultCaptureArtist", () => {
-  const mika = { id: "mika", kind: "child" } as const;
-  const noa = { id: "noa", kind: "child" } as const;
-  const sam = { id: "sam", kind: "adult" } as const;
-
-  test("a child captures as themselves", () => {
-    expect(defaultCaptureArtist(mika, [sam, mika, noa], "noa")).toBe("mika");
-  });
-
-  test("a grown-up captures for whoever they captured for last, else the only child, else themselves", () => {
-    expect(defaultCaptureArtist(sam, [sam, mika, noa], "noa")).toBe("noa");
-    expect(defaultCaptureArtist(sam, [sam, mika], null)).toBe("mika");
-    expect(defaultCaptureArtist(sam, [sam, mika], "gone")).toBe("mika");
-    expect(defaultCaptureArtist(sam, [sam, mika, noa], null)).toBe("sam");
-    expect(defaultCaptureArtist(sam, [sam], null)).toBe("sam");
   });
 });

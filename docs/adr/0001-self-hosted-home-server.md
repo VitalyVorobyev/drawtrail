@@ -21,7 +21,7 @@ One server process on the Mac mini (*amended by 0014: the parent's MacBook*) own
 ## Consequences
 
 - The Mac mini must be on for anyone to use the app.
-- "Offline" means "no internet needed". A device that cannot reach the Mac mini cannot use the app; a capture queue for that case comes in M4 (*amended by 0014: the queue is on the device and is built early*).
+- "Offline" means "no internet needed". A device that cannot reach the Mac mini cannot use the app; a capture queue for that case comes in M4 (*amended by 0014: built. A device that has reached the server once opens without it, and what is added waits in an outbox on the device until the server answers; the library itself still needs the server*).
 - Phone capture goes through the browser, which is good enough for full-resolution photos but gives no live edge detection.
 - The Mac mini is a single point of failure, so backup is a first-class feature (ADR 0008).
 - A native capture companion remains possible later; it would be another client of the same API.

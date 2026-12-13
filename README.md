@@ -18,9 +18,11 @@ Tags are the family's way of grouping, flat and free-form. Drawings are selected
 
 The app is the Studio with its tags for now: Worlds and Exhibitions are on hold, to be designed from real use ([docs/PRODUCT.md](docs/PRODUCT.md)), and any other address leads back to the wall.
 
-The app installs on a phone or tablet from the browser ([ADR 0013](docs/adr/0013-installable-web-app.md)): a home-screen icon, its own window, a "Photograph" shortcut, and on Android "Share → DrawTrail" from the gallery into the ordinary import list. A service worker keeps the app's own files on the device, so it opens at once and says so itself when the home server is out of reach; it never stores the library, and a new version announces itself with a Reload button.
+The app installs on a phone or tablet from the browser ([ADR 0013](docs/adr/0013-installable-web-app.md)): a home-screen icon, its own window, a "Photograph" shortcut, and on Android "Share → DrawTrail" from the gallery. A service worker keeps the app's own files on the device, so it opens at once and says so itself when the home server is out of reach; it never stores the library, and a new version announces itself with a Reload button.
 
-The plan ([ADR 0014](docs/adr/0014-macbook-primary-and-device-queue.md)): the parent's MacBook is the primary, the Mac mini edits through it as an installed desktop app and keeps a read-only copy, and the phones use the installed app. The server side of safe retries is built (`on_duplicate=skip`, a Host allow-list and an `Origin` check, replica pulls only on change, a request log). Next, in this order ([docs/BACKLOG.md](docs/BACKLOG.md)): the first installation on the MacBook; an upload queue on the device, a device setup page and an iOS Shortcut for the Photos share sheet; a pass over the UI on phones; the phones checklist; the Mac mini.
+Adding pictures does not need the home computer to be awake ([ADR 0014](docs/adr/0014-macbook-primary-and-device-queue.md)). Every photo, picked file, shared picture and added page goes into an outbox on the device (IndexedDB) before anything is sent, and leaves it only when the studio has it. One engine sends them a few at a time, the pages of a work in order, tries again by itself when the studio answers again, and keeps what the studio refused in a list until it is retried or removed. Works and pages are sent with `on_duplicate=skip`, so a picture sent twice (its answer lost) is not added twice. A device that has been set up once opens from its own copy of the profiles while the studio is asleep, so the camera works then too; a quiet "3 waiting to be sent" in the shell opens the list. "Set up this device" (in the profile menu) chooses whose drawings the device adds (the camera, the import and shares alike), explains installing it, and gives the iPhone and iPad a Shortcut for sharing photos from the gallery straight to the studio. The live app and the copy on the Mac mini link to each other.
+
+The plan ([ADR 0014](docs/adr/0014-macbook-primary-and-device-queue.md)): the parent's MacBook is the primary, the Mac mini edits through it as an installed desktop app and keeps a read-only copy, and the phones use the installed app. The server side of safe retries is built (`on_duplicate=skip` for works and pages, a Host allow-list and an `Origin` check, replica pulls only on change, a request log). The upload queue on the device, the device setup page and the iOS Shortcut recipe are built too. Next, in this order ([docs/BACKLOG.md](docs/BACKLOG.md)): the first installation on the MacBook; the queue's storage on iOS; a pass over the UI on phones; the phones checklist; the Mac mini.
 
 Recording in the page, the camera, the long press and the other touch gestures, and everything about the installed app (Android Chrome, iOS Safari, the share sheet, Tailscale's HTTPS) have been tried in desktop browsers only (touch emulated), not yet on the family's phones and iPad: [first run on each device](docs/DEPLOYMENT.md#first-run-on-each-device). Next: [docs/BACKLOG.md](docs/BACKLOG.md).
 
@@ -42,11 +44,12 @@ Recording in the page, the camera, the long press and the other touch gestures, 
 apps/web                  React web app
   public/                 manifest and icons of the installable app (icons drawn by scripts/make-icons.mjs)
   src/sw, src/pwa         service worker; install hint, shared pictures, "can't reach the studio", updates (ADR 0013)
+  src/outbox              pictures waiting on the device (IndexedDB) and the one upload engine that sends them
   src/styles/tokens.css   design tokens: the only file with raw colours
   src/messages.ts         every user-facing string (ADR 0011)
   src/api                 typed fetch wrapper, queries, generated contract
   src/ui                  own primitives: Button, Sheet, Toaster, EmptyState, fields
-  src/shell, src/profile  app frame, navigation, replica banner; who is acting, PINs
+  src/shell, src/profile  app frame, navigation, replica banner, "Set up this device"; who is acting, PINs, the device's artist
   src/studio              the wall, its filters and select mode, capture, import, trash
   src/tags                the Tags page, the bulk tag sheet, managing a tag
   src/viewer              the artwork page: the stage and its frame
@@ -118,7 +121,7 @@ Every request, reads and the web app included, must name a host the server answe
 | `POST /artworks` | Multipart `file` + `artist_id` (+ `origin`, + `on_duplicate`): a new one-page work, `201`. Up to 512 MB, streamed to disk. With `on_duplicate=skip`, when the artist already has a work outside the trash with exactly these bytes as a page image (`original` or, for a digital work, `render`), nothing is created and that work (the oldest) is answered with `200`: an upload that is retried makes one work. Absent or `keep`: a new work regardless |
 | `PATCH /artworks/{id}` | Title, creation date and precision, medium, state, origin, artist, cover page, where the paper is and its size |
 | `DELETE /artworks/{id}` · `POST /artworks/{id}/restore` | Move to the trash; take back out |
-| `POST /artworks/{id}/pages` · `PUT /artworks/{id}/pages/order` | Add a page (multipart `file`, `label`); reorder all pages |
+| `POST /artworks/{id}/pages` · `PUT /artworks/{id}/pages/order` | Add a page (multipart `file`, `label`, + `on_duplicate`), `201`; reorder all pages. With `on_duplicate=skip`, when a page of this work already has exactly these bytes as its image, nothing is added and the work is answered with `200`: a page that is retried is added once |
 | `PATCH /pages/{id}` · `DELETE /pages/{id}` | Page label; remove a page (not the last one) |
 | `PUT /pages/{id}/correction` · `DELETE …` | Set or reset the correction recipe: four corners and quarter turns |
 | `GET /pages/{id}/thumb` · `/preview` | The page as shown: corrected when it has a recipe |

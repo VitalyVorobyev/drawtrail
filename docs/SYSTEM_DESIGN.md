@@ -58,6 +58,7 @@ Failure handling:
 - A row without bytes cannot happen.
 - A batch import is per-file: one bad file is reported and the rest continue. Re-running the same batch creates no duplicates of assets, and flags works whose bytes already exist.
 - An upload sent with `on_duplicate=skip` is safe to retry: when the artist already has a work outside the trash with the same bytes as a page image (`original` or `render`), nothing is created and that work is answered with `200`. The look-up and the insert are one `BEGIN IMMEDIATE` transaction, so retries racing each other make one work. Without the field equal bytes still make a new work, flagged by `duplicate_of`.
+- A further page sent with `on_duplicate=skip` is added once: when a page of that work already has the same bytes as its image, nothing is added and the work is answered with `200`. Same transaction rule.
 
 ## Derivatives
 
@@ -70,6 +71,7 @@ Failure handling:
 ## Capture and correction
 
 - **Capture** uses the browser's file input with the camera hint. It gives the full-resolution photo and works without a secure context. The installed app's "Photograph" shortcut opens on one button for it (a page cannot open the camera without a tap), and the screen is kept on during a capture session where the browser can (ADR 0013).
+- Each photo goes into the device's outbox at once and the review screen follows it there: "Saving…", "Saved", or "Kept on this device" while the studio does not answer. The first photo makes the work; further pages wait for it and join it. The artist is this device's artist unless changed for that capture.
 - **Correction editor** runs in the browser on the preview: four draggable corners plus quarter-turn rotation, built on the `@vitavision/stage2d` stage.
 - **The warp runs on the server** from the original, using the stored recipe. The browser never produces the pixels that get kept.
 - Automatic corner detection is a suggestion that pre-places the corners (M1, after the manual editor works).
@@ -85,21 +87,25 @@ Failure handling:
 ## Web app
 
 - React 19, TypeScript 7, Vite. Lint with oxlint (type-aware), format with oxfmt (ADR 0004).
-- Server state is fetched and cached per view; there is no client-side database. *Later:* a small upload queue so captures made away from home are sent when the server is reachable.
+- Server state is fetched and cached per view. What the browser keeps itself:
+  - **local storage:** the acting profile, this device's artist ("drawings added on this device are by …"; by default the first child), the profile list as last fetched (so a device that has reached the studio once opens without it), dismissed hints;
+  - **IndexedDB `drawtrail`:** the outbox (ADR 0014). `outbox` holds one record per waiting picture (target, who added it, attempts, last error), `bytes` holds the picture as an `ArrayBuffer` under the same ID. Written before anything is sent, deleted after a 2xx;
+  - **Cache Storage:** the build's own files (service worker).
+- **The outbox engine** (`src/outbox`) is the one way pictures reach the server: capture, import, shares and added pages. Three uploads at a time, the pages of a work in order after the work exists, a timeout when nothing moves rather than a total, retries after growing pauses and at once on `online`, on return to the app and when the server answers again. A 4xx, a picture the device can no longer read, or five server errors stop an item until a person retries or removes it. Works and pages are sent with `on_duplicate=skip`. Pages that were waiting for a work are pointed at it in the same transaction that takes the work's item out, so a restart never strands them; a page whose first photo is gone anyway is shown as such and becomes a work of its own when retried. One tab sends (Web Locks); nothing is sent to a read-only copy. Where IndexedDB cannot be used or is full, the outbox lives in memory and the app says the pictures are not kept.
 - Its own design tokens and components, friendly and image-first. The `@vitavision/ui` look is not used; `@vitavision/stage2d` is, for the viewer and editors (ADR 0005).
 - All user-facing strings come from a message catalogue (ADR 0011).
 - Two top-level places: the Studio (the wall) and Tags. Worlds and Exhibitions are on hold (PRODUCT).
 - The wall grouped by tag is one paged list from the server (`group=tag`: a row per tag and work, in tag order), cut into sections where the tag changes; each section is its own virtualised wall under a sticky heading. Selecting works for bulk actions is state of the wall page, by artwork ID.
 - Styling is Tailwind CSS 4 over semantic tokens in `src/styles/tokens.css`, the only file with raw colours; light and dark. Server state goes through TanStack Query; routing through react-router (ADR 0004).
 - The wall lays out justified rows from the works' known pixel sizes and keeps only the rows near the screen in the document. The viewer is a child route (`/works/:id`) drawn over the wall, so closing it returns to the same place.
-- The acting profile is chosen on a "who's here?" screen and remembered in the browser's local storage.
-- **Installable** (ADR 0013): a manifest, icons and one hand-written service worker (`src/sw/sw.ts`, built to `/sw.js`). The worker stores the files of the build and answers page loads from them; it never answers or stores `/api`. When the server does not answer, the app says so itself and retries. A new build is fetched in the background and takes over on "Reload" or the next launch. On Android, pictures shared to the app are put aside on the device by the worker and go through the ordinary import queue under the acting profile.
+- The acting profile is chosen on a "who's here?" screen and remembered in the browser's local storage. "Set up this device" (`/setup`, from the profile menu) sets this device's artist, explains installing the app, and gives the iOS Shortcut its values.
+- **Installable** (ADR 0013): a manifest, icons and one hand-written service worker (`src/sw/sw.ts`, built to `/sw.js`). The worker stores the files of the build and answers page loads from them; it never answers or stores `/api`. When the server does not answer, the app says so itself and retries. A new build is fetched in the background and takes over on "Reload" or the next launch. On Android, pictures shared to the app are written by the worker into the outbox, all of one share in one transaction, and go out as works by this device's artist; with nobody chosen yet they wait.
 
 Known gaps after M0-8, to be closed by later tickets:
 
 - A wall tile uses the 400 px thumbnail, or the 2000 px preview when the thumbnail would be stretched by more than 1.6× (panoramas, dense screens). A mid-size derivative or a `srcset` from the server would be better than either.
 - Previous / next in the viewer follow the part of the wall that is loaded. A deep link to a work beyond it opens the work but has no neighbours until the wall has paged that far.
-- Import is one work per file. Duplicates are flagged from `duplicate_of`, and files already in the list are skipped on a re-run, but the web import does not send `on_duplicate=skip` yet; the upload queue will (ADR 0014).
+- Import is one work per file, sent with `on_duplicate=skip`: a file the artist already has is answered with that work and shown as "already in your studio". Files already in the list are skipped on a re-run.
 
 ## Access and security
 
@@ -117,7 +123,7 @@ Known gaps after M0-8, to be closed by later tickets:
 - **Restore:** into an empty library only. Verifies every checksum and reference, rejects unsafe paths, reports exactly what is missing. A restore that finds a problem creates nothing.
 - **Integrity check:** `drawtrail-server verify` re-hashes every original and reports missing files, changed files and orphans.
 - **Replica** (ADR 0012, 0014): the Mac mini runs the same binary as a read-only replica and pulls any originals it lacks, then a consistent database snapshot when the primary's revision says something changed. The snapshot has no PIN hashes. Because originals are immutable and content-addressed, this is incremental by nature. It is the scheduled backup, and it keeps the library browsable when the MacBook is asleep.
-- **Upload queue** (ADR 0014): pictures captured, picked or shared in the web app wait in IndexedDB on the device and are sent when the server answers, with `on_duplicate=skip` so a retry creates nothing twice.
+- **Upload queue** (ADR 0014): pictures captured, picked or shared in the web app wait in IndexedDB on the device and are sent when the server answers, with `on_duplicate=skip` so a retry creates nothing twice. It is not a backup: until the server has a picture, the copy on the device is the only one besides the phone's gallery.
 - **Restore drill:** an automated test restores an export into a fresh library and compares. A manual drill on a second machine is part of finishing M1.
 - Do not point Time Machine or a file-sync tool at a live `drawtrail.sqlite` and call it a backup; use the export or the snapshot.
 

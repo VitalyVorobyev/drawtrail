@@ -4,8 +4,8 @@ import type { Body, Ok } from "./client";
 
 const id = encodeURIComponent;
 
-export const patchArtwork = (artworkId: string, patch: Body<"update_artwork">) =>
-  apiSend<Ok<"update_artwork">>("PATCH", `/api/artworks/${id(artworkId)}`, patch);
+export const patchArtwork = (artworkId: string, patch: Body<"update_artwork">, options: { actingId?: string | null } = {}) =>
+  apiSend<Ok<"update_artwork">>("PATCH", `/api/artworks/${id(artworkId)}`, patch, options);
 
 export const trashArtwork = (artworkId: string) => apiSend<Ok<"trash_artwork">>("DELETE", `/api/artworks/${id(artworkId)}`);
 

@@ -5,6 +5,8 @@ export const paths = {
   work: (id: string, search = "") => `/works/${encodeURIComponent(id)}${search}`,
   trash: "/trash",
   tags: "/tags",
+  /** Who this device is, whose drawings it adds, installing it, and the iPhone Shortcut. */
+  setup: "/setup",
 } as const;
 
 /** Where the original bytes of a file are served. */

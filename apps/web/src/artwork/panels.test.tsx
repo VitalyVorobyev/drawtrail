@@ -25,7 +25,18 @@ afterEach(() => {
 function as(acting: Profile, children: ReactNode) {
   return render(
     <QueryClientProvider client={createQueryClient()}>
-      <ProfileContext value={{ profiles: [parent, artist], acting, choose: () => {}, openPicker: () => {} }}>{children}</ProfileContext>
+      <ProfileContext
+        value={{
+          profiles: [parent, artist],
+          acting,
+          choose: () => {},
+          openPicker: () => {},
+          deviceArtistId: artist.id,
+          setDeviceArtist: () => {},
+        }}
+      >
+        {children}
+      </ProfileContext>
     </QueryClientProvider>,
   );
 }

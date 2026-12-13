@@ -67,14 +67,15 @@ pub struct NewArtwork {
     pub on_duplicate: OnDuplicate,
 }
 
-/// What an upload of bytes the artist already has in a work does.
+/// What an upload of bytes that are already there does: the artist's in a work, for a new work;
+/// the work's own, for a further page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum OnDuplicate {
     /// A new work all the same (equal bytes do not mean the same work).
     #[default]
     Keep,
-    /// No new work: the existing one is answered. For uploads that are retried.
+    /// Nothing new: the existing work is answered. For uploads that are retried.
     Skip,
 }
 
@@ -289,25 +290,44 @@ async fn live_work_with(
     .await
 }
 
-/// Adds a page with a staged image to the end of an existing artwork. Returns the page ID.
+/// What [`add_page`] did.
+#[derive(Debug)]
+pub enum AddedPage {
+    /// A new page with this ID.
+    Created(String),
+    /// Nothing: with [`OnDuplicate::Skip`], the artwork already has a page with these bytes. The
+    /// guard keeps the trash from being emptied until it is dropped, as for [`Imported::Existing`].
+    Existing(OwnedRwLockReadGuard<()>),
+}
+
+/// Adds a page with a staged image to the end of an existing artwork, or, with
+/// [`OnDuplicate::Skip`], adds nothing when one of its pages already has these bytes.
 pub async fn add_page(
     state: &AppState,
     upload: Upload,
     artwork_id: &str,
     label: Option<&str>,
-) -> Result<String, ApiError> {
+    on_duplicate: OnDuplicate,
+) -> Result<AddedPage, ApiError> {
     let dimensions = measure(&upload).await;
-    let _importing = state.store_lock.read().await;
+    let importing = state.store_lock.clone().read_owned().await;
     let stored = store(state, upload).await?;
 
     let page_id = db::new_id();
     let acting = &stored.meta.acting_profile;
-    let mut tx = state.db.begin().await?;
+    // `IMMEDIATE`, as in [`create_artwork`]: two retries of the same page add it once.
+    let mut tx = state.db.begin_with("BEGIN IMMEDIATE").await?;
     let origin: String = sqlx::query_scalar("SELECT origin FROM artwork WHERE id = ?1")
         .bind(artwork_id)
         .fetch_optional(&mut *tx)
         .await?
         .ok_or(ApiError::not_found())?;
+    if on_duplicate == OnDuplicate::Skip
+        && has_page_with(&mut tx, artwork_id, &stored.sha256).await?
+    {
+        tx.rollback().await?;
+        return Ok(AddedPage::Existing(importing));
+    }
     let origin =
         Origin::parse(&origin).ok_or_else(|| ApiError::internal("stored value", "origin"))?;
     sqlx::query(
@@ -340,7 +360,25 @@ pub async fn add_page(
     state
         .derivatives
         .queue(stored.sha256, stored.meta.mime_type.to_owned());
-    Ok(page_id)
+    drop(importing);
+    Ok(AddedPage::Created(page_id))
+}
+
+/// Whether a page of this artwork has these bytes as its image.
+async fn has_page_with(
+    tx: &mut SqliteConnection,
+    artwork_id: &str,
+    sha256: &str,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM page p \
+         JOIN media_asset m ON m.page_id = p.id \
+         WHERE p.artwork_id = ?1 AND m.sha256 = ?2 AND m.role IN ('original', 'render'))",
+    )
+    .bind(artwork_id)
+    .bind(sha256)
+    .fetch_one(tx)
+    .await
 }
 
 /// Attaches a staged file to an artwork as a whole. Returns the asset ID.

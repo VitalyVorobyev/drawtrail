@@ -849,6 +849,16 @@
           "required": true
         },
         "responses": {
+          "200": {
+            "description": "With `on_duplicate=skip`: a page of the artwork already has these bytes. Nothing was added",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtworkDetail"
+                }
+              }
+            }
+          },
           "201": {
             "description": "The artwork with the new page at the end",
             "content": {
@@ -860,6 +870,7 @@
             }
           },
           "400": {
+            "description": "`invalid_request` with the `field` at fault (`label`, `on_duplicate`, `file`)",
             "content": {
               "application/json": {
                 "schema": {
@@ -4174,7 +4185,7 @@
       },
       "OnDuplicate": {
         "type": "string",
-        "description": "What an upload of bytes the artist already has in a work does.",
+        "description": "What an upload of bytes that are already there does: the artist's in a work, for a new work;\nthe work's own, for a further page.",
         "enum": [
           "keep",
           "skip"
@@ -4311,6 +4322,17 @@
               "null"
             ],
             "description": "Optional label of the new page."
+          },
+          "on_duplicate": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OnDuplicate",
+                "description": "`skip`: when a page of this work already has exactly these bytes as its image, nothing is\nadded and the work is answered with `200`. Makes adding a page safe to retry. Absent or\n`keep`: a new page regardless."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },

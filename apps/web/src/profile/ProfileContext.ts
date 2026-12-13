@@ -11,6 +11,10 @@ export interface ProfileContextValue {
   choose: (id: string) => void;
   /** Open the "who's here?" sheet. */
   openPicker: () => void;
+  /** Whose drawings pictures added on this device are, unless chosen otherwise for one batch (deviceProfiles.ts). */
+  deviceArtistId: string;
+  /** Changes that for this device. */
+  setDeviceArtist: (id: string) => void;
 }
 
 export const ProfileContext = createContext<ProfileContextValue | null>(null);

@@ -1,10 +1,12 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Download, RefreshCw, Share, SquarePlus, WifiOff, X } from "lucide-react";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { CloudUpload, Download, Monitor, RefreshCw, Share, SquarePlus, WifiOff, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useSearchParams } from "react-router";
 
 import { useLibrary } from "../api/queries";
 import { t } from "../messages";
+import { useOutbox } from "../outbox/OutboxContext";
+import { waitingItems } from "../outbox/uploadQueue";
 import { useImport } from "../studio/import/ImportContext";
 import { Button, IconButton } from "../ui/Button";
 import { showToast } from "../ui/toast";
@@ -17,20 +19,23 @@ import {
   promptInstall,
   subscribeInstallState,
 } from "./installHint";
+import { LOCAL_COPY_URL, offerLocalCopyHere } from "./localCopy";
 import { getReachability, probeServer, subscribeReachability } from "./reachability";
 import { applyUpdate, isUpdateReady, subscribeUpdateReady } from "./serviceWorker";
-import { SHARED_PARAM, sharedOutcome, takeSharedFiles } from "./sharedFiles";
+import { SHARED_PARAM, moveLegacySharedFiles, sharedOutcome } from "./sharedFiles";
 import { useAutoRetry } from "./useAutoRetry";
 
 /**
  * What the shell says about the app as an installed thing, under the top bar: the home server
- * does not answer, a new version is ready, and how to put the app on the home screen. Also takes
- * in pictures shared from another app. Each part renders nothing most of the time.
+ * does not answer, pictures wait on the device, a new version is ready, and how to put the app on
+ * the home screen. Also opens the list for pictures shared from another app. Each part renders
+ * nothing most of the time.
  */
 export function ShellNotices() {
   return (
     <>
       <UnreachableBanner />
+      <OutboxIndicator />
       <UpdateNotice />
       <InstallHint />
       <ShareIntake />
@@ -43,6 +48,7 @@ function UnreachableBanner() {
   const client = useQueryClient();
   const reachability = useSyncExternalStore(subscribeReachability, getReachability, getReachability);
   const [checking, setChecking] = useState(false);
+  const [localCopy] = useState(offerLocalCopyHere);
   const unreachable = reachability === "unreachable";
 
   // What is on screen may be stale or missing after an outage: fetch it again.
@@ -67,6 +73,15 @@ function UnreachableBanner() {
       <WifiOff size={16} aria-hidden="true" className="shrink-0" />
       <p className="min-w-0 flex-1">
         <span className="font-display font-semibold">{t("offline.banner")}</span> {t("offline.banner.hint")}
+        {localCopy ? (
+          <>
+            {" "}
+            <a href={LOCAL_COPY_URL} className="inline-flex items-center gap-1 font-display font-semibold underline underline-offset-4">
+              <Monitor size={14} aria-hidden="true" />
+              {t("offline.localCopy")}
+            </a>
+          </>
+        ) : null}
       </p>
       <button
         type="button"
@@ -76,6 +91,33 @@ function UnreachableBanner() {
       >
         <RefreshCw size={16} aria-hidden="true" className={checking ? "animate-spin" : undefined} />
         {t("common.retry")}
+      </button>
+    </div>
+  );
+}
+
+/**
+ * Pictures that have not reached the studio yet, quietly: how many, and a way to the list. Shown
+ * once something has had to wait (the studio did not answer, or refused one), not for the moment
+ * an ordinary upload takes.
+ */
+function OutboxIndicator() {
+  const { state, openList } = useOutbox();
+  const reachability = useSyncExternalStore(subscribeReachability, getReachability, getReachability);
+  const waiting = waitingItems(state.items);
+  const held = state.paused || reachability === "unreachable" || waiting.some((item) => item.error !== null || item.status === "failed");
+  if (!state.loaded || waiting.length === 0 || !held) return null;
+  const failed = waiting.filter((item) => item.status === "failed").length;
+  return (
+    <div className="flex justify-end px-3 pt-2 sm:px-4">
+      <button
+        type="button"
+        onClick={openList}
+        className="flex h-9 items-center gap-2 rounded-pill bg-paper-sunk px-3 font-display text-small font-semibold text-ink-muted hover:text-ink"
+      >
+        <CloudUpload size={16} aria-hidden="true" />
+        {t("outbox.indicator", { count: waiting.length })}
+        {failed > 0 ? <span className="text-danger">{t("outbox.indicator.failed", { failed })}</span> : null}
       </button>
     </div>
   );
@@ -144,43 +186,50 @@ function InstallHint() {
 }
 
 /**
- * Pictures shared from another app wait on the device (shareStash.ts) until someone is here and
- * the server has said what it is. Then they go into the ordinary import list under the acting
- * profile, with the same progress and duplicate flags as files that were picked.
+ * Pictures shared from another app are already in the outbox (the service worker put them there)
+ * and go out like any other, as works by this device's artist. Here the app opens the import
+ * list to show them, says when a share did not arrive, and moves in what an older version left in
+ * Cache Storage.
  */
 function ShareIntake() {
-  const { addFiles, openSheet } = useImport();
-  const role = useLibrary().data?.role;
+  const { openSheet } = useImport();
+  const { engine, state } = useOutbox();
+  const library = useLibrary();
+  const role = library.data?.role;
+  // Asked, and answered or not: offline, the list still opens to show what waits.
+  const roleKnown = !library.isPending;
   const [params, setParams] = useSearchParams();
   const outcome = sharedOutcome(params.toString());
-  const told = useRef(false);
+  const handled = useRef(false);
 
   useEffect(() => {
-    // Not known yet whether this copy can take drawings: the files keep waiting.
-    if (!role) return;
-    let current = true;
-    void takeSharedFiles().then((files) => {
-      if (files.length > 0) {
-        if (role === "replica") {
-          showToast({ tone: "danger", message: t("share.readOnly") });
-        } else {
-          addFiles(files);
-          openSheet();
-        }
-      } else if (outcome === "failed" && !told.current) {
-        told.current = true;
-        showToast({ tone: "danger", message: t("share.failed") });
-      }
-      if (!current || outcome === "none") return;
-      // The address has done its job; a reload should not repeat the message.
-      const next = new URLSearchParams(params);
-      next.delete(SHARED_PARAM);
-      setParams(next, { replace: true });
-    });
-    return () => {
-      current = false;
-    };
-  }, [role, outcome, params, setParams, addFiles, openSheet]);
+    void moveLegacySharedFiles(
+      (files) => engine.enqueue(files, { kind: "work", artistId: null, title: "" }, { source: "share", actingId: null }).written,
+    );
+  }, [engine]);
+
+  useEffect(() => {
+    if (outcome === "none" || !state.loaded || !roleKnown) return;
+    if (handled.current) return;
+    handled.current = true;
+    if (outcome === "failed") showToast({ tone: "danger", message: t("share.failed") });
+    else if (role !== "replica") openSheet();
+    // The address has done its job; a reload should not repeat the message.
+    const next = new URLSearchParams(params);
+    next.delete(SHARED_PARAM);
+    setParams(next, { replace: true });
+  }, [outcome, state.loaded, roleKnown, role, params, setParams, openSheet]);
+
+  // A read-only copy can take no drawings: shared pictures have nowhere to go from here.
+  const strandedShares = useMemo(
+    () => (role === "replica" ? state.items.filter((item) => item.source === "share" && item.status !== "done") : []),
+    [role, state.items],
+  );
+  useEffect(() => {
+    if (strandedShares.length === 0) return;
+    for (const item of strandedShares) engine.remove(item.id);
+    showToast({ tone: "danger", message: t("share.readOnly") });
+  }, [strandedShares, engine]);
 
   return null;
 }

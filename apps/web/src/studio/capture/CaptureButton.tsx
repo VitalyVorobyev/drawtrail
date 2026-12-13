@@ -1,29 +1,27 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { useQueryClient } from "@tanstack/react-query";
-import { Camera, Check, Crop, FilePlus2, RotateCw, X } from "lucide-react";
+import { Camera, Check, Clock, Crop, FilePlus2, RotateCw, X } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useSearchParams } from "react-router";
 
 import { errorMessage } from "../../api/errors";
-import { addToWall, applyDetail } from "../../api/queries";
+import { applyDetail } from "../../api/queries";
 import { patchArtwork } from "../../api/studio";
-import type { ArtworkDetail } from "../../api/types";
-import { uploadArtwork, uploadPage } from "../../api/upload";
 import { CorrectionEditor } from "../../correction/CorrectionEditor";
 import { cn } from "../../lib/cn";
-import { CAPTURE_ARTIST_KEY, readStored, writeStored } from "../../lib/storage";
 import { t } from "../../messages";
-import { Avatar } from "../../profile/Avatar";
+import { useOutbox } from "../../outbox/OutboxContext";
+import { ArtistChips } from "../../profile/ArtistChips";
 import { useProfile } from "../../profile/ProfileContext";
 import { useWakeLock } from "../../pwa/wakeLock";
 import { Button, IconButton } from "../../ui/Button";
 import { Spinner } from "../../ui/Spinner";
 import { showToast } from "../../ui/toast";
 import { IMPORT_ACCEPT } from "../import/files";
-import { CaptureSession, defaultCaptureArtist } from "./captureSession";
+import { CaptureSession } from "./captureSession";
 import type { CaptureCalls, CaptureState } from "./captureSession";
 
-type Session = CaptureSession<ArtworkDetail>;
+type Session = CaptureSession;
 
 /**
  * `/?do=capture` is where the installed app's "Photograph" shortcut opens (manifest.webmanifest).
@@ -43,7 +41,8 @@ const LAUNCH_CAPTURE = "capture";
  */
 export function CaptureButton() {
   const client = useQueryClient();
-  const { acting, profiles } = useProfile();
+  const { acting, deviceArtistId } = useProfile();
+  const { engine, openList } = useOutbox();
   const input = useRef<HTMLInputElement>(null);
   const intent = useRef<"work" | "page">("work");
   const [session, setSession] = useState<Session | null>(null);
@@ -64,35 +63,44 @@ export function CaptureButton() {
   // Photographing a pile of drawings: the screen stays on between shots.
   useWakeLock(launching || (session !== null && open));
 
-  const calls = useMemo<CaptureCalls<ArtworkDetail>>(
+  // The photos themselves go through the outbox, which also puts them on the wall; this is only for a name or artist changed later.
+  const calls = useMemo<CaptureCalls>(
     () => ({
-      createArtwork: (file, artistId, onProgress) => uploadArtwork(file, artistId, onProgress),
-      addPage: (artworkId, file, onProgress) => uploadPage(artworkId, file, onProgress),
       saveFields: (artworkId, fields) =>
         patchArtwork(artworkId, {
           ...(fields.title === undefined ? {} : { title: fields.title || null }),
           ...(fields.artistId === undefined ? {} : { artist_id: fields.artistId }),
         }),
-      idOf: (detail) => detail.id,
-      onDetail: (detail, created) => (created ? addToWall(client, detail) : applyDetail(client, detail)),
+      onDetail: (detail) => applyDetail(client, detail),
     }),
     [client],
   );
 
-  /** When a capture left running in the background ends: say so, or bring the review back if it failed. */
-  const follow = (finished: Session) => {
+  /**
+   * When a capture left running in the background ends: say so, or bring the review back if it
+   * failed after it was closed. Closed while already failed, it is not forced back: the refused
+   * photo waits in the outbox's list.
+   */
+  const follow = (finished: Session, failedAlready = false) => {
     void finished.settled().then((state) => {
+      if (state.phase === "failed" && failedAlready) {
+        finished.dispose();
+        showToast({ tone: "danger", message: t("capture.failedKept"), action: { label: t("outbox.open"), run: openList } });
+        return;
+      }
       if (state.phase === "failed") {
         setSession(finished);
         setOpen(true);
         showToast({ tone: "danger", message: t("capture.failedLater") });
         return;
       }
-      // Everything is stored: the device's own copies of the photos are no longer shown.
+      // Stored, or kept in the outbox, which has the photos itself: the session's own previews go.
+      finished.dispose();
       for (const shot of state.shots) {
         if (shot.previewUrl) URL.revokeObjectURL(shot.previewUrl);
       }
       if (state.phase === "saved") showToast({ tone: "ok", message: t("capture.savedToast") });
+      else if (state.phase === "held") showToast({ message: t("capture.heldToast") });
     });
   };
 
@@ -104,8 +112,7 @@ export function CaptureButton() {
       return;
     }
     if (session) follow(session);
-    const artistId = defaultCaptureArtist(acting, profiles, readStored(CAPTURE_ARTIST_KEY));
-    const fresh = new CaptureSession(calls, artistId);
+    const fresh = new CaptureSession(engine, calls, deviceArtistId, acting.id);
     fresh.add(file, previewUrl);
     setSession(fresh);
     setOpen(true);
@@ -155,7 +162,7 @@ export function CaptureButton() {
           onShoot={shoot}
           onDone={() => {
             setOpen(false);
-            follow(session);
+            follow(session, session.getSnapshot().phase === "failed");
             setSession(null);
           }}
         />
@@ -200,9 +207,10 @@ function CaptureLauncher({ onShoot, onClose }: { onShoot: () => void; onClose: (
 /** A full-screen stage keeps clear of the notch and the rounded corners; its own bottom bar minds the home indicator. */
 const STAGE_INSETS = "pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]";
 
-function statusLine(state: CaptureState<ArtworkDetail>): string {
+function statusLine(state: CaptureState): string {
   if (state.phase === "saved")
     return state.shots.length > 1 ? t("capture.status.savedPages", { pages: state.shots.length }) : t("capture.status.saved");
+  if (state.phase === "held") return t("capture.status.held");
   if (state.phase === "failed") {
     const failed = state.shots.find((shot) => shot.status === "failed");
     return `${t("capture.status.failed")} ${failed ? errorMessage(failed.error) : ""}`.trim();
@@ -292,10 +300,12 @@ function CaptureReview({ session, onShoot, onDone }: CaptureReviewProps) {
                   <Check aria-hidden="true" className="shrink-0 text-ok" />
                 ) : state.phase === "saving" ? (
                   <Spinner className="shrink-0" />
+                ) : state.phase === "held" ? (
+                  <Clock aria-hidden="true" className="shrink-0 text-stage-ink-muted" />
                 ) : null}
                 <span className="min-w-0">{statusLine(state)}</span>
               </p>
-              {state.phase === "failed" ? (
+              {state.phase === "failed" || state.phase === "held" ? (
                 <Button
                   variant="stage"
                   size="sm"
@@ -328,35 +338,15 @@ function CaptureReview({ session, onShoot, onDone }: CaptureReviewProps) {
             </div>
 
             {profiles.length > 1 ? (
-              <fieldset>
-                <legend className="sr-only">{t("import.artist")}</legend>
-                <div className="flex gap-2 overflow-x-auto p-1">
-                  {profiles.map((profile) => (
-                    <label
-                      key={profile.id}
-                      className={cn(
-                        "flex h-10 shrink-0 cursor-pointer items-center gap-2 rounded-pill border-2 py-1 pr-3 pl-1 font-display text-small font-semibold",
-                        "has-[:focus-visible]:outline-3 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-stage-ink",
-                        profile.id === state.fields.artistId ? "border-stage-ink bg-stage" : "border-transparent text-stage-ink-muted",
-                      )}
-                    >
-                      <input
-                        type="radio"
-                        name="capture-artist"
-                        value={profile.id}
-                        checked={profile.id === state.fields.artistId}
-                        onChange={() => {
-                          session.setArtist(profile.id);
-                          writeStored(CAPTURE_ARTIST_KEY, profile.id);
-                        }}
-                        className="sr-only"
-                      />
-                      <Avatar name={profile.display_name} className="size-7 text-small" />
-                      <span className="max-w-32 truncate">{profile.display_name}</span>
-                    </label>
-                  ))}
-                </div>
-              </fieldset>
+              <ArtistChips
+                profiles={profiles}
+                value={state.fields.artistId}
+                onChange={(id) => session.setArtist(id)}
+                legend={t("import.artist")}
+                hideLegend
+                name="capture-artist"
+                tone="stage"
+              />
             ) : null}
 
             <div className="grid grid-cols-2 gap-2">

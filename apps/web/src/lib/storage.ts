@@ -1,13 +1,17 @@
 /**
- * Small preferences kept in this browser: who is acting, the chosen look, and whether the
- * install hint was closed. Storage can be
- * unavailable (private mode, blocked site data); the app works without it.
+ * Small preferences kept in this browser: who is acting, whose drawings this device adds, the
+ * chosen look, whether the install hint was closed, and the last list of profiles (so the app
+ * opens while the studio is asleep). Storage can be unavailable (private mode, blocked site
+ * data); the app works without it.
  */
 
 export const PROFILE_KEY = "drawtrail.profile";
 export const THEME_KEY = "drawtrail.theme";
 export const PANEL_KEY = "drawtrail.panel";
-export const CAPTURE_ARTIST_KEY = "drawtrail.captureArtist";
+/** Before the device setting: whoever the last photo was taken for. Read once as the setting's first value. */
+export const LEGACY_CAPTURE_ARTIST_KEY = "drawtrail.captureArtist";
+export const DEVICE_ARTIST_KEY = "drawtrail.deviceArtist";
+export const PROFILES_CACHE_KEY = "drawtrail.profiles";
 export const INSTALL_HINT_KEY = "drawtrail.installHint";
 
 export function readStored(key: string): string | null {

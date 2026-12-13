@@ -1186,3 +1186,129 @@ async fn skip_racing_an_emptied_trash_answers_a_work_that_exists() {
     state.derivatives.idle().await;
     assert_eq!(files_under(&dir.path().join("staging")).len(), 0);
 }
+
+/// A further page as the queue on a phone sends it: safe to send again.
+async fn add_page_skipping(state: &AppState, artwork: &str, bytes: &[u8]) -> Reply {
+    post_file(
+        state,
+        &format!("/api/artworks/{artwork}/pages"),
+        &[("on_duplicate", "skip")],
+        "page.png",
+        bytes,
+    )
+    .await
+}
+
+fn page_count(work: &Value) -> usize {
+    work["pages"].as_array().unwrap().len()
+}
+
+#[tokio::test]
+async fn a_retried_page_with_skip_is_added_once() {
+    let dir = TempDir::new().unwrap();
+    let state = open(&dir).await;
+    let work = id(&upload(&state, &png(40, 30)).await);
+    let page = png(30, 40);
+
+    let added = add_page_skipping(&state, &work, &page)
+        .await
+        .expect(StatusCode::CREATED);
+    assert_eq!(page_count(&added), 2);
+    // The answer was lost; the phone sends it again: nothing added, the work as it is.
+    let again = add_page_skipping(&state, &work, &page)
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(page_count(&again), 2);
+    assert_eq!(
+        again,
+        get(&state, &format!("/api/artworks/{work}")).await.json()
+    );
+    // The first page's bytes count too.
+    let first = add_page_skipping(&state, &work, &png(40, 30))
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(page_count(&first), 2);
+    assert_eq!(files_under(&dir.path().join("staging")).len(), 0);
+
+    // Without the field, equal bytes still make another page, as before.
+    let kept = post_file(
+        &state,
+        &format!("/api/artworks/{work}/pages"),
+        &[],
+        "page.png",
+        &page,
+    )
+    .await
+    .expect(StatusCode::CREATED);
+    assert_eq!(page_count(&kept), 3);
+
+    // Any other value is refused before anything is stored.
+    for value in ["", "SKIP", "replace"] {
+        let reply = post_file(
+            &state,
+            &format!("/api/artworks/{work}/pages"),
+            &[("on_duplicate", value)],
+            "page.png",
+            &png(6, 6),
+        )
+        .await;
+        assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{value:?}");
+        assert_eq!(
+            reply.json(),
+            json!({ "code": "invalid_request", "field": "on_duplicate" })
+        );
+    }
+    assert_eq!(
+        page_count(&get(&state, &format!("/api/artworks/{work}")).await.json()),
+        3
+    );
+}
+
+#[tokio::test]
+async fn skip_for_a_page_looks_only_at_that_work() {
+    let dir = TempDir::new().unwrap();
+    let state = open(&dir).await;
+    let page = png(28, 28);
+    let one = id(&upload(&state, &png(41, 31)).await);
+    let other = id(&upload(&state, &png(42, 32)).await);
+
+    add_page_skipping(&state, &one, &page)
+        .await
+        .expect(StatusCode::CREATED);
+    // The same bytes in another work do not count.
+    let theirs = add_page_skipping(&state, &other, &page)
+        .await
+        .expect(StatusCode::CREATED);
+    assert_eq!(page_count(&theirs), 2);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_retries_of_a_page_with_skip_add_one_page() {
+    let dir = TempDir::new().unwrap();
+    let state = open(&dir).await;
+    let work = id(&upload(&state, &png(50, 40)).await);
+    let page = png(320, 200);
+
+    let tasks: Vec<_> = (0..8)
+        .map(|_| {
+            let (state, work, page) = (state.clone(), work.clone(), page.clone());
+            tokio::spawn(async move { add_page_skipping(&state, &work, &page).await })
+        })
+        .collect();
+    let mut created = 0;
+    for task in tasks {
+        let reply = task.await.unwrap();
+        match reply.status {
+            StatusCode::CREATED => created += 1,
+            StatusCode::OK => {}
+            other => panic!("{other}: {:?}", reply.json()),
+        }
+    }
+    assert_eq!(created, 1);
+    assert_eq!(
+        page_count(&get(&state, &format!("/api/artworks/{work}")).await.json()),
+        2
+    );
+    state.derivatives.idle().await;
+    assert_eq!(files_under(&dir.path().join("staging")).len(), 0);
+}

@@ -1,24 +1,26 @@
-/** The page's access to the pictures the service worker put aside after a share (shareStash.ts). */
-import { SHARE_CACHE, takeStashedFiles } from "./shareStash";
+/** The page's side of shares: the address the service worker opens the app with, and shares an older version left behind. */
+import { LEGACY_SHARE_CACHE, readStashedFiles } from "./shareStash";
 
 export { SHARED_PARAM, sharedOutcome } from "./shareStash";
 
 let line: Promise<unknown> = Promise.resolve();
 
 /**
- * Takes the shared pictures that wait on this device, if any. Callers are served one after the
- * other, so files are handed out once even when two parts of the app ask at the same moment.
- * Resolves with none where the browser has no cache storage (plain http, tests) or it fails.
+ * Hands the shared pictures an older version of the app put aside in Cache Storage, if any, to
+ * `keep`, and empties that stash only once `keep` says they are safe elsewhere (in the outbox, on
+ * the device). Callers are served one after the other, so files are handed out once. Does nothing
+ * where the browser has no cache storage (plain http, tests) or it fails.
  */
-export function takeSharedFiles(): Promise<File[]> {
+export function moveLegacySharedFiles(keep: (files: File[]) => Promise<boolean>): Promise<void> {
   const turn = line.then(async () => {
-    if (typeof caches === "undefined") return [];
+    if (typeof caches === "undefined") return;
     try {
       // Opening would create the cache; a device that never received a share needs none.
-      if (!(await caches.has(SHARE_CACHE))) return [];
-      return await takeStashedFiles(await caches.open(SHARE_CACHE));
+      if (!(await caches.has(LEGACY_SHARE_CACHE))) return;
+      const files = await readStashedFiles(await caches.open(LEGACY_SHARE_CACHE));
+      if (files.length === 0 || (await keep(files))) await caches.delete(LEGACY_SHARE_CACHE);
     } catch {
-      return [];
+      // Left where it is; moved at the next start.
     }
   });
   line = turn;

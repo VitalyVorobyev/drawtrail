@@ -21,7 +21,7 @@ use super::{
 use crate::{
     db,
     error::{ApiError, ErrorBody},
-    import::{self, AttachmentRole, Imported, NewArtwork, OnDuplicate, Origin, Upload},
+    import::{self, AddedPage, AttachmentRole, Imported, NewArtwork, OnDuplicate, Origin, Upload},
     media::{MIME_OCTET_STREAM, StagedFile, sniff_audio_mime, sniff_image_mime, sniff_video_mime},
     state::AppState,
 };
@@ -53,6 +53,10 @@ pub struct ArtworkUpload {
 pub struct PageUpload {
     /// Optional label of the new page.
     label: Option<String>,
+    /// `skip`: when a page of this work already has exactly these bytes as its image, nothing is
+    /// added and the work is answered with `200`. Makes adding a page safe to retry. Absent or
+    /// `keep`: a new page regardless.
+    on_duplicate: Option<OnDuplicate>,
     /// One image file.
     #[schema(value_type = String, format = Binary)]
     file: Vec<u8>,
@@ -176,10 +180,7 @@ pub async fn create_artwork(
         None | Some("") => Origin::Paper,
         Some(text) => Origin::parse(text).ok_or(ApiError::invalid("origin"))?,
     };
-    let on_duplicate = match form.text("on_duplicate") {
-        None => OnDuplicate::Keep,
-        Some(text) => OnDuplicate::parse(text).ok_or(ApiError::invalid("on_duplicate"))?,
-    };
+    let on_duplicate = on_duplicate_field(&form)?;
     let mime_type = sniff_image_mime(&form.staged.head).ok_or_else(unsupported)?;
     if !db::profile_exists(&state.db, &artist_id).await? {
         return Err(ApiError::unknown_profile("artist_id"));
@@ -215,8 +216,9 @@ pub async fn create_artwork(
         ("X-Drawtrail-Profile" = Option<String>, Header, description = "Acting profile ID; defaults to the first profile")
     ),
     responses(
+        (status = 200, description = "With `on_duplicate=skip`: a page of the artwork already has these bytes. Nothing was added", body = ArtworkDetail),
         (status = 201, description = "The artwork with the new page at the end", body = ArtworkDetail),
-        (status = 400, body = ErrorBody),
+        (status = 400, description = "`invalid_request` with the `field` at fault (`label`, `on_duplicate`, `file`)", body = ErrorBody),
         (status = 404, body = ErrorBody),
         (status = 409, body = ErrorBody),
         (status = 413, body = ErrorBody),
@@ -231,14 +233,40 @@ pub async fn add_page(
     multipart: Result<Multipart, MultipartRejection>,
 ) -> Result<(StatusCode, Json<ArtworkDetail>), ApiError> {
     let artwork_id = live_artwork(&state.db, &id).await?;
-    let form = Form::read(&state, multipart, &["label"]).await?;
+    let form = Form::read(&state, multipart, &["label", "on_duplicate"]).await?;
     let label = clean_text(form.text("label"), MAX_LABEL_CHARS, "label")?;
+    let on_duplicate = on_duplicate_field(&form)?;
     let mime_type = sniff_image_mime(&form.staged.head).ok_or_else(unsupported)?;
 
     let upload = form.into_upload(acting_profile.clone(), mime_type);
-    import::add_page(&state, upload, &artwork_id, label.as_deref()).await?;
-    let artwork = load_artwork(&state, &artwork_id, &acting_profile).await?;
-    Ok((StatusCode::CREATED, Json(artwork)))
+    let (status, artwork) = match import::add_page(
+        &state,
+        upload,
+        &artwork_id,
+        label.as_deref(),
+        on_duplicate,
+    )
+    .await?
+    {
+        AddedPage::Created(_) => (
+            StatusCode::CREATED,
+            load_artwork(&state, &artwork_id, &acting_profile).await?,
+        ),
+        // Read before the guard goes, as for a new work.
+        AddedPage::Existing(_no_purge) => (
+            StatusCode::OK,
+            load_artwork(&state, &artwork_id, &acting_profile).await?,
+        ),
+    };
+    Ok((status, Json(artwork)))
+}
+
+/// The optional `on_duplicate` field of an upload of a work or a page.
+fn on_duplicate_field(form: &Form) -> Result<OnDuplicate, ApiError> {
+    match form.text("on_duplicate") {
+        None => Ok(OnDuplicate::Keep),
+        Some(text) => OnDuplicate::parse(text).ok_or(ApiError::invalid("on_duplicate")),
+    }
 }
 
 /// Content type of an attachment, from its content and the role it was offered in.
