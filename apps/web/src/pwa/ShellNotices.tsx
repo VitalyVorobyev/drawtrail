@@ -8,6 +8,7 @@ import { t } from "../messages";
 import { useOutbox } from "../outbox/OutboxContext";
 import { waitingItems } from "../outbox/uploadQueue";
 import { useImport } from "../studio/import/ImportContext";
+import { Banner, BannerButton, BannerLink } from "../ui/Banner";
 import { Button, IconButton } from "../ui/Button";
 import { showToast } from "../ui/toast";
 import {
@@ -69,30 +70,26 @@ function UnreachableBanner() {
 
   if (!unreachable) return null;
   return (
-    <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1 bg-danger-soft px-4 py-2 text-small text-ink">
-      <WifiOff size={16} aria-hidden="true" className="shrink-0" />
-      <p className="min-w-0 flex-1">
-        <span className="font-display font-semibold">{t("offline.banner")}</span> {t("offline.banner.hint")}
-        {localCopy ? (
-          <>
-            {" "}
-            <a href={LOCAL_COPY_URL} className="inline-flex items-center gap-1 font-display font-semibold underline underline-offset-4">
-              <Monitor size={14} aria-hidden="true" />
-              {t("offline.localCopy")}
-            </a>
-          </>
-        ) : null}
-      </p>
-      <button
-        type="button"
-        disabled={checking}
-        onClick={check}
-        className="flex h-9 shrink-0 items-center gap-2 rounded-control bg-paper-raised px-3 font-display font-semibold text-ink hover:bg-paper disabled:opacity-60"
-      >
-        <RefreshCw size={16} aria-hidden="true" className={checking ? "animate-spin" : undefined} />
-        {t("common.retry")}
-      </button>
-    </div>
+    <Banner
+      tone="danger"
+      icon={<WifiOff size={16} />}
+      title={t("offline.banner")}
+      action={
+        <BannerButton disabled={checking} onClick={check} icon={<RefreshCw size={16} className={checking ? "animate-spin" : undefined} />}>
+          {t("common.retry")}
+        </BannerButton>
+      }
+    >
+      {t("offline.banner.hint")}
+      {localCopy ? (
+        <>
+          {" "}
+          <BannerLink href={LOCAL_COPY_URL} icon={<Monitor size={14} />}>
+            {t("offline.localCopy")}
+          </BannerLink>
+        </>
+      ) : null}
+    </Banner>
   );
 }
 
@@ -113,7 +110,7 @@ function OutboxIndicator() {
       <button
         type="button"
         onClick={openList}
-        className="flex h-9 items-center gap-2 rounded-pill bg-paper-sunk px-3 font-display text-small font-semibold text-ink-muted hover:text-ink"
+        className="flex h-9 pointer-coarse:h-11 items-center gap-2 rounded-pill bg-paper-sunk px-3 font-display text-small font-semibold text-ink-muted hover:text-ink"
       >
         <CloudUpload size={16} aria-hidden="true" />
         {t("outbox.indicator", { count: waiting.length })}
@@ -128,19 +125,16 @@ function UpdateNotice() {
   const ready = useSyncExternalStore(subscribeUpdateReady, isUpdateReady, isUpdateReady);
   if (!ready) return null;
   return (
-    <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1 bg-accent-soft px-4 py-2 text-small text-ink">
-      <p className="min-w-0 flex-1">
-        <span className="font-display font-semibold">{t("update.ready")}</span> {t("update.hint")}
-      </p>
-      <button
-        type="button"
-        onClick={applyUpdate}
-        className="flex h-9 shrink-0 items-center gap-2 rounded-control bg-paper-raised px-3 font-display font-semibold text-ink hover:bg-paper"
-      >
-        <RefreshCw size={16} aria-hidden="true" />
-        {t("update.reload")}
-      </button>
-    </div>
+    <Banner
+      title={t("update.ready")}
+      action={
+        <BannerButton onClick={applyUpdate} icon={<RefreshCw size={16} />}>
+          {t("update.reload")}
+        </BannerButton>
+      }
+    >
+      {t("update.hint")}
+    </Banner>
   );
 }
 

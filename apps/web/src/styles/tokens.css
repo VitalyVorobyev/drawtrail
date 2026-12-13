@@ -131,3 +131,16 @@
   /* Space: one 4 px step (`p-4` is 16 px). */
   --spacing: 0.25rem;
 }
+
+/*
+ * On a phone or a tablet (touch, or a narrow window) reading text is 16 px and small text 14 px.
+ * 16 px is also the floor for a form field: iOS Safari zooms the page when a field below it is
+ * focused. Fields take the body size, so this one rule keeps every field above the floor.
+ * Nothing a person has to read is smaller than the 13 px of `text-small` on a desktop.
+ */
+@media (pointer: coarse), (max-width: 40rem) {
+  :root {
+    --text-body: 1rem;
+    --text-small: 0.875rem;
+  }
+}

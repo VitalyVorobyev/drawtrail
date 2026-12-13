@@ -6,6 +6,20 @@
 /* The image stage (ADR 0005) is styled with Tailwind utilities; let Tailwind see them. */
 @source "../../node_modules/@vitavision/stage2d/src/components/stage";
 
+/*
+ * The viewer and the editors have two layouts: the drawing with its details beside it, on a wide
+ * screen and on a phone held sideways (too short to stack), and the details under the drawing
+ * otherwise. `src/lib/media.ts` repeats this query for the script side.
+ */
+@custom-variant wide {
+  @media (min-width: 64rem) {
+    @slot;
+  }
+  @media (orientation: landscape) and (max-height: 32rem) {
+    @slot;
+  }
+}
+
 @layer base {
   html {
     background: var(--paper);
@@ -60,6 +74,10 @@
 
 @utility animate-sheet-up {
   animation: sheet-up 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@utility animate-fade-in-late {
+  animation: fade-in 200ms ease-out 300ms backwards;
 }
 
 @utility animate-fade-in {

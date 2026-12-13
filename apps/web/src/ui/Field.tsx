@@ -111,7 +111,7 @@ export function Segmented<Value extends string>({ label, value, options, onChang
           <label
             key={option.value}
             className={cn(
-              "flex h-9 min-w-0 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-[0.5rem] px-2 text-center font-display text-small font-semibold",
+              "flex h-9 min-w-0 flex-1 cursor-pointer pointer-coarse:h-11 items-center justify-center gap-1.5 rounded-[0.5rem] px-2 text-center font-display text-small font-semibold",
               "has-[:focus-visible]:outline-3 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-accent",
               value === option.value ? "bg-paper-raised text-ink shadow-lift" : "text-ink-muted hover:text-ink",
             )}

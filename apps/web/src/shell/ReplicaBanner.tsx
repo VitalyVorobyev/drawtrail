@@ -6,8 +6,8 @@ import { errorMessage } from "../api/errors";
 import { queryKeys, useLibrary } from "../api/queries";
 import { pullNow } from "../api/studio";
 import type { SyncStatus } from "../api/types";
-import { cn } from "../lib/cn";
 import { isMessageKey, t } from "../messages";
+import { Banner, BannerButton, BannerLink } from "../ui/Banner";
 import { showToast } from "../ui/toast";
 
 function when(iso: string, locale = "en-GB"): string {
@@ -68,43 +68,32 @@ export function ReplicaBanner({ onStage = false }: { onStage?: boolean }) {
   };
 
   return (
-    <div
-      role="status"
-      className={cn(
-        "flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2 text-small",
-        onStage ? "bg-stage-raised text-stage-ink" : "bg-accent-soft text-ink",
-      )}
-    >
-      <Copy size={16} aria-hidden="true" className="shrink-0" />
-      <p className="min-w-0 flex-1">
-        <span className="font-display font-semibold">{t("replica.title")}</span> {t("replica.body")}{" "}
-        <span
-          className={status.last_sync_status === "failed" && !status.in_progress ? (onStage ? "font-semibold" : "text-danger") : undefined}
+    <Banner
+      onStage={onStage}
+      icon={<Copy size={16} />}
+      title={t("replica.title")}
+      action={
+        <BannerButton
+          onStage={onStage}
+          disabled={busy}
+          onClick={() => void sync()}
+          icon={<RefreshCw size={16} className={busy ? "animate-spin" : undefined} />}
         >
-          {syncLine(status)}
-        </span>{" "}
-        {/^https?:\/\//i.test(status.primary_url) ? (
-          <a
-            href={status.primary_url}
-            className="inline-flex items-center gap-1 font-display font-semibold whitespace-nowrap underline underline-offset-4"
-          >
-            {t("replica.openLive")}
-            <ExternalLink size={14} aria-hidden="true" />
-          </a>
-        ) : null}
-      </p>
-      <button
-        type="button"
-        disabled={busy}
-        onClick={() => void sync()}
-        className={cn(
-          "flex h-9 shrink-0 items-center gap-2 rounded-control px-3 font-display font-semibold disabled:opacity-60",
-          onStage ? "bg-stage text-stage-ink focus-visible:outline-stage-ink" : "bg-paper-raised text-ink hover:bg-paper",
-        )}
+          {t("replica.syncNow")}
+        </BannerButton>
+      }
+    >
+      {t("replica.body")}{" "}
+      <span
+        className={status.last_sync_status === "failed" && !status.in_progress ? (onStage ? "font-semibold" : "text-danger") : undefined}
       >
-        <RefreshCw size={16} aria-hidden="true" className={busy ? "animate-spin" : undefined} />
-        {t("replica.syncNow")}
-      </button>
-    </div>
+        {syncLine(status)}
+      </span>{" "}
+      {/^https?:\/\//i.test(status.primary_url) ? (
+        <BannerLink href={status.primary_url} icon={<ExternalLink size={14} />}>
+          {t("replica.openLive")}
+        </BannerLink>
+      ) : null}
+    </Banner>
   );
 }

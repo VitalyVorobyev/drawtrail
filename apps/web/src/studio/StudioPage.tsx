@@ -1,14 +1,11 @@
-import { useQueryClient } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { Outlet, useMatch } from "react-router";
 
 import { errorMessage } from "../api/errors";
-import { queryKeys, removeFromWalls, useReadOnly, useWall } from "../api/queries";
+import { useReadOnly, useWall } from "../api/queries";
 import type { WallFilters } from "../api/queries";
-import { restoreArtwork, trashArtwork } from "../api/studio";
 import type { ArtworkSummary } from "../api/types";
-import { eachLimited } from "../lib/eachLimited";
 import { t } from "../messages";
 import { getReachability, subscribeReachability } from "../pwa/reachability";
 import { EmptyWallArt } from "../spaces/art";
@@ -16,9 +13,9 @@ import { TagDot } from "../tags/TagDot";
 import { tagSections } from "../tags/tagLogic";
 import { TagSheet } from "../tags/TagSheet";
 import { Button } from "../ui/Button";
+import { DropOverlay } from "../ui/DropOverlay";
 import { EmptyState } from "../ui/EmptyState";
 import { Spinner } from "../ui/Spinner";
-import { showToast } from "../ui/toast";
 import { CaptureButton } from "./capture/CaptureButton";
 import { NO_FILTERS, isFiltered, useWallFilters } from "./filters";
 import { useImport } from "./import/ImportContext";
@@ -26,12 +23,10 @@ import { useFileDrop } from "./import/useFileDrop";
 import { NOTHING_SELECTED, selectAll, selectRange, selectedIds, toggleSelected } from "./selection";
 import type { Selection } from "./selection";
 import { SelectionBar } from "./SelectionBar";
+import { useTrash } from "./useTrash";
 import { Wall } from "./Wall";
 import type { WallPicking } from "./Wall";
 import { WallFilterBar } from "./WallFilterBar";
-
-/** Requests in flight at once when many works go to the trash or come back. */
-const TRASH_AT_ONCE = 6;
 
 /**
  * Sorted by when they were made, works without a date come last from the server as their own
@@ -81,7 +76,7 @@ export function wallBlocks(works: readonly ArtworkSummary[], filters: Pick<WallF
 
 /** Studio home: the wall, the way in for new drawings, and (as a child route) the artwork page on top. */
 export function StudioPage() {
-  const client = useQueryClient();
+  const { trash } = useTrash();
   const { filters, search, setFilters } = useWallFilters();
   const wall = useWall(filters);
   const unreachable = useSyncExternalStore(subscribeReachability, getReachability, getReachability) === "unreachable";
@@ -127,34 +122,13 @@ export function StudioPage() {
   }, [escapable]);
 
   const trashSelected = async () => {
-    const ids = chosenIds;
     setBusy(true);
-    const moved = await eachLimited(ids, TRASH_AT_ONCE, trashArtwork);
-    for (const id of moved.done) removeFromWalls(client, id);
-    const refresh = () => {
-      void client.invalidateQueries({ queryKey: queryKeys.walls });
-      void client.invalidateQueries({ queryKey: queryKeys.trash });
-      void client.invalidateQueries({ queryKey: queryKeys.tags });
-    };
-    refresh();
+    await trash(chosenIds, {
+      message: (count) => t("select.trashed", { count }),
+      restoredMessage: (count) => t("select.restored", { count }),
+    });
     setBusy(false);
     setPicked(null);
-    if (moved.failed.length > 0) showToast({ tone: "danger", message: errorMessage(moved.error) });
-    if (moved.done.length === 0) return;
-    showToast({
-      message: t("select.trashed", { count: moved.done.length }),
-      duration: 10_000,
-      action: {
-        label: t("common.undo"),
-        run: () => {
-          void eachLimited(moved.done, TRASH_AT_ONCE, restoreArtwork).then((back) => {
-            refresh();
-            if (back.failed.length > 0) showToast({ tone: "danger", message: errorMessage(back.error) });
-            else showToast({ tone: "ok", message: t("select.restored", { count: back.done.length }) });
-          });
-        },
-      },
-    });
   };
 
   const onDrop = useCallback(
@@ -294,13 +268,7 @@ export function StudioPage() {
       ) : null}
       <TagSheet open={tagging && selecting} onOpenChange={setTagging} works={chosenWorks} />
 
-      {dragging ? (
-        <div className="animate-fade-in pointer-events-none fixed inset-0 z-30 grid place-items-center bg-scrim p-4">
-          <p className="rounded-panel border-4 border-dashed border-accent bg-paper-raised px-8 py-6 text-center font-display text-title font-bold text-ink shadow-lift">
-            {t("wall.dropHint")}
-          </p>
-        </div>
-      ) : null}
+      {dragging ? <DropOverlay message={t("wall.dropHint")} /> : null}
 
       <Outlet />
     </>

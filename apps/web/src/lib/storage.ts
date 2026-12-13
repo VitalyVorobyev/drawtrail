@@ -8,6 +8,8 @@
 export const PROFILE_KEY = "drawtrail.profile";
 export const THEME_KEY = "drawtrail.theme";
 export const PANEL_KEY = "drawtrail.panel";
+/** Whether "More about this drawing" is open in the details panel on this device. */
+export const MORE_KEY = "drawtrail.detailsMore";
 /** Before the device setting: whoever the last photo was taken for. Read once as the setting's first value. */
 export const LEGACY_CAPTURE_ARTIST_KEY = "drawtrail.captureArtist";
 export const DEVICE_ARTIST_KEY = "drawtrail.deviceArtist";

@@ -63,7 +63,7 @@ function CopyValue({ label, value }: { label: string; value: string }) {
           readOnly
           value={value}
           onFocus={(event) => event.currentTarget.select()}
-          className="h-11 min-w-0 flex-1 rounded-control border-2 border-line bg-paper px-3 text-small"
+          className="h-11 min-w-0 flex-1 rounded-control border-2 border-line bg-paper px-3 text-body"
         />
         <Button icon={<ClipboardCopy size={18} />} onClick={() => void copy()} aria-label={t("setup.copy", { what: label })}>
           {t("setup.copyShort")}

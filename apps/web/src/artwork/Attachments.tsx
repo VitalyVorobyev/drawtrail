@@ -77,13 +77,13 @@ export function Attachments({ detail, readOnly = false }: { detail: ArtworkDetai
                   download={asset.original_filename ?? true}
                   aria-label={t("files.download", { name })}
                   title={t("files.download", { name })}
-                  className="grid size-9 shrink-0 place-items-center rounded-pill text-ink hover:bg-paper-sunk"
+                  className="grid size-9 pointer-coarse:size-11 shrink-0 place-items-center rounded-pill text-ink hover:bg-paper-sunk"
                 >
                   <Download size={18} aria-hidden="true" />
                 </a>
                 <IconButton
                   label={t("files.remove", { name })}
-                  className="size-9!"
+                  className="size-9! pointer-coarse:size-11!"
                   disabled={remove.isPending}
                   onClick={() => remove.mutate(asset.id)}
                 >

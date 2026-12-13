@@ -174,7 +174,7 @@ export function ProfileEditor({ profile, onDone, readOnly = false }: { profile: 
           <a
             href={`/api/export?profile=${encodeURIComponent(profile.id)}`}
             download
-            className="mt-2 inline-flex h-9 items-center gap-2 rounded-control bg-paper-sunk px-3 font-display text-small font-semibold text-ink hover:bg-accent-soft"
+            className="mt-2 inline-flex h-9 pointer-coarse:h-11 items-center gap-2 rounded-control bg-paper-sunk px-3 font-display text-small font-semibold text-ink hover:bg-accent-soft"
           >
             <Download size={16} aria-hidden="true" />
             {t("export.download")}

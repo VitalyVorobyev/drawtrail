@@ -7,7 +7,7 @@ import { useSearchParams } from "react-router";
 import { errorMessage } from "../../api/errors";
 import { applyDetail } from "../../api/queries";
 import { patchArtwork } from "../../api/studio";
-import { CorrectionEditor } from "../../correction/CorrectionEditor";
+import { CorrectionEditor } from "../../correction/LazyCorrectionEditor";
 import { cn } from "../../lib/cn";
 import { t } from "../../messages";
 import { useOutbox } from "../../outbox/OutboxContext";
@@ -15,6 +15,7 @@ import { ArtistChips } from "../../profile/ArtistChips";
 import { useProfile } from "../../profile/ProfileContext";
 import { useWakeLock } from "../../pwa/wakeLock";
 import { Button, IconButton } from "../../ui/Button";
+import { STAGE_INSETS } from "../../ui/insets";
 import { Spinner } from "../../ui/Spinner";
 import { showToast } from "../../ui/toast";
 import { IMPORT_ACCEPT } from "../import/files";
@@ -203,9 +204,6 @@ function CaptureLauncher({ onShoot, onClose }: { onShoot: () => void; onClose: (
     </Dialog.Root>
   );
 }
-
-/** A full-screen stage keeps clear of the notch and the rounded corners; its own bottom bar minds the home indicator. */
-const STAGE_INSETS = "pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]";
 
 function statusLine(state: CaptureState): string {
   if (state.phase === "saved")

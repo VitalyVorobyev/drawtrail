@@ -55,3 +55,7 @@
 - Quarter turns are not previewed by turning the photo: the side that will end up on top is marked instead. A real preview of the straightened result would need the warp in the browser.
 - The viewer's lowest scale is now exactly the padded fit (the ratio is taken from the measured viewport), so a pinch no longer shrinks the drawing below fit.
 - A corrected page is not offered the original for deep zoom: the original is the photo before straightening. It stays on the 2000 px corrected preview until the server makes a larger corrected rendition (backlog M1-16).
+
+## Outcome (UI pass)
+
+- `@vitavision/stage2d` is now loaded lazily: the viewer and the correction editor are chunks fetched on first use (the stage's ~46 kB sits in a chunk of its own), so the wall starts on a smaller script. The service worker still stores every chunk.

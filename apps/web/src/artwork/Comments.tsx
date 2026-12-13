@@ -57,7 +57,7 @@ export function Comments({ detail, readOnly = false }: { detail: ArtworkDetail; 
                 {comment.author_id === acting.id && !readOnly ? (
                   <IconButton
                     label={t("comments.delete")}
-                    className="size-9! shrink-0 text-ink-muted!"
+                    className="size-9! shrink-0 text-ink-muted! pointer-coarse:size-11!"
                     disabled={remove.isPending}
                     onClick={() => remove.mutate(comment.id)}
                   >

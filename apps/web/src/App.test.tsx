@@ -1,6 +1,6 @@
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 
 import { PROFILE_HEADER, getActingProfile, setActingProfile } from "./api/client";
 import { PANEL_KEY, PROFILE_KEY } from "./lib/storage";
@@ -18,6 +18,11 @@ beforeEach(() => {
   setActingProfile(null);
   restoreWidth = stubLayoutWidth(900);
 });
+
+// The viewer is loaded on first use; fetch it once up front so no test waits for the module to be compiled.
+beforeAll(async () => {
+  await import("./viewer/ArtworkViewer");
+}, 30_000);
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -254,6 +259,69 @@ describe("the artwork page", () => {
     const patch = requests(fetchMock).find((request) => request.method === "PATCH");
     expect(patch?.url).toBe("/api/artworks/a");
     expect(patch?.body).toBe('{"title":"Night market"}');
+  });
+
+  test("on a phone the details are a sheet that opens at a peek, rises on a tap and folds down one rest at a time", async () => {
+    server.works = [work("a", { title: "Dragon" })];
+    stubServer(server);
+    renderApp("/works/a");
+
+    const dialog = await screen.findByRole("dialog");
+    // Out of the way until asked for.
+    expect(within(dialog).queryByRole("complementary")).toBeNull();
+    await userEvent.click(await within(dialog).findByRole("button", { name: t("viewer.showDetails") }));
+
+    // At the peek: the essentials, with the sheet's grip offering to show more. Not a dialog of its own.
+    const sheet = await within(dialog).findByRole("complementary", { name: t("viewer.details") });
+    expect(within(sheet).getByLabelText(t("details.title"))).toBeTruthy();
+    expect(within(sheet).getByLabelText(t("tags.label"))).toBeTruthy();
+    expect(within(dialog).queryAllByRole("dialog")).toHaveLength(0);
+    await userEvent.click(within(sheet).getByRole("button", { name: t("viewer.sheet.expand") }));
+    expect(
+      within(sheet)
+        .getByRole("button", { name: t("viewer.sheet.collapse") })
+        .getAttribute("aria-expanded"),
+    ).toBe("true");
+
+    // Escape folds the sheet a rest at a time before it ever closes the drawing.
+    await userEvent.keyboard("{Escape}");
+    expect(
+      within(sheet)
+        .getByRole("button", { name: t("viewer.sheet.expand") })
+        .getAttribute("aria-expanded"),
+    ).toBe("false");
+    await userEvent.keyboard("{Escape}");
+    expect(within(dialog).queryByRole("complementary")).toBeNull();
+    expect(screen.getByRole("dialog")).toBeTruthy();
+  });
+
+  test("opening More about this drawing on a phone lifts the sheet to its top rest", async () => {
+    server.works = [work("a", { title: "Dragon" })];
+    stubServer(server);
+    renderApp("/works/a");
+
+    const dialog = await screen.findByRole("dialog");
+    await userEvent.click(await within(dialog).findByRole("button", { name: t("viewer.showDetails") }));
+    await userEvent.click(await within(dialog).findByRole("button", { name: new RegExp(t("details.more")) }));
+    expect(await within(dialog).findByRole("button", { name: t("viewer.sheet.collapse") })).toBeTruthy();
+    expect(within(dialog).getByLabelText(t("details.medium"))).toBeTruthy();
+  });
+
+  test("on a wide screen the details sit beside the drawing from the start, without a sheet's grip", async () => {
+    server.works = [work("a", { title: "Dragon" })];
+    stubServer(server);
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn((query: string) => ({ matches: true, media: query, addEventListener: () => {}, removeEventListener: () => {} })),
+    );
+    renderApp("/works/a");
+
+    const dialog = await screen.findByRole("dialog");
+    const aside = await within(dialog).findByRole("complementary", { name: t("viewer.details") });
+    expect(within(aside).getByLabelText(t("details.title"))).toBeTruthy();
+    expect(within(aside).queryByRole("button", { name: t("viewer.sheet.expand") })).toBeNull();
+    // Collapsed to the essentials: what is behind "More" is not in the page until it is opened.
+    expect(within(aside).queryByLabelText(t("details.medium"))).toBeNull();
   });
 
   test("keeps the wall's filters in each work's address, so stepping follows the filtered wall", async () => {

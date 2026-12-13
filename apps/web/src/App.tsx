@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { useState } from "react";
+import { Suspense, lazy, useState } from "react";
 import type { ReactNode } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router";
 
@@ -14,7 +14,11 @@ import { StudioPage } from "./studio/StudioPage";
 import { TrashPage } from "./studio/TrashPage";
 import { TagsPage } from "./tags/TagsPage";
 import { Toaster } from "./ui/Toaster";
-import { ArtworkViewer } from "./viewer/ArtworkViewer";
+import { ViewerFallback } from "./viewer/ViewerFallback";
+
+// The artwork page, with the image stage it needs, is fetched when a drawing is first opened,
+// not with the wall: the app starts on a smaller script (and offline from the device's own copy).
+const ArtworkViewer = lazy(() => import("./viewer/ArtworkViewer").then((module) => ({ default: module.ArtworkViewer })));
 
 /**
  * Server state lives in the query cache per view. What the browser keeps: pictures waiting to be
@@ -45,7 +49,14 @@ export function AppRoutes() {
           <Routes>
             <Route element={<AppShell />}>
               <Route path="/" element={<StudioPage />}>
-                <Route path="works/:id" element={<ArtworkViewer />} />
+                <Route
+                  path="works/:id"
+                  element={
+                    <Suspense fallback={<ViewerFallback />}>
+                      <ArtworkViewer />
+                    </Suspense>
+                  }
+                />
               </Route>
               <Route path={paths.trash} element={<TrashPage />} />
               <Route path={paths.tags} element={<TagsPage />} />

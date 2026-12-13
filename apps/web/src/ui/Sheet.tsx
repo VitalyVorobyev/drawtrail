@@ -57,7 +57,7 @@ export function Sheet({ open, onOpenChange, title, description, children, footer
               </Dialog.Close>
             )}
           </header>
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-5">{children}</div>
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pt-2 pb-5">{children}</div>
           {footer ? <footer className="flex items-center justify-end gap-3 border-t border-line px-5 py-3">{footer}</footer> : null}
         </Dialog.Content>
       </Dialog.Portal>
