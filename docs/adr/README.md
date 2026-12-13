@@ -19,3 +19,4 @@ Format: title, then `Status` (Proposed / Accepted / Superseded by NNNN) and `Dat
 | [0011](0011-message-catalogue.md) | User-facing strings in a message catalogue | Accepted |
 | [0012](0012-read-only-replica.md) | A read-only replica on a second machine | Accepted |
 | [0013](0013-installable-web-app.md) | An installable web app with a hand-written service worker | Accepted |
+| [0014](0014-macbook-primary-and-device-queue.md) | The parent's MacBook is the primary; pictures queue on the device | Accepted |

@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-11-29
+- Amended by 0014: the primary is the parent's MacBook; the Mac mini runs the replica as a background second copy, and the snapshot no longer carries PIN hashes
 - Amends: 0001 (which said there is one copy and no sync), 0008 (the replica is the scheduled backup)
 
 ## Context
@@ -12,7 +13,7 @@ Two-way sync between writable copies means conflict handling for every entity. T
 
 ## Decision
 
-- The same server binary runs in one of two roles: **primary** (the Mac mini, the only writer) or **replica**.
+- The same server binary runs in one of two roles: **primary** (the Mac mini, the only writer; *amended by 0014: the MacBook*) or **replica**.
 - A replica **pulls** from the primary:
   1. a consistent database snapshot,
   2. the list of original hashes, then every original it does not have yet, verified by hash,

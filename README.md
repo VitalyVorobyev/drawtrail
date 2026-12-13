@@ -4,7 +4,7 @@
 
 DrawTrail is a young artist's studio, backed by a private family archive. It keeps photographed paper drawings and digital artwork, the artist's own stories about them, and the tags the family sorts them with.
 
-It runs on one computer at home. No account, no cloud, no internet needed.
+It runs on one computer at home, the parent's MacBook; the family's other devices reach it over a private Tailscale address. No account, no cloud.
 
 The first and only customer is the developer's own family. Working name; not legally cleared.
 
@@ -12,13 +12,15 @@ The first and only customer is the developer's own family. Working name; not leg
 
 Milestones M0 and M1 in progress. The server works: library directory and database, content-addressed media store, thumbnails and previews, and the JSON API of the Studio (details, pages, corrections, favourites, tags, stories, comments, trash, profiles). It exports and restores the library, checks its integrity, runs as a read-only replica of another server, and installs as a service on a Mac ([docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)). It serves the built web app.
 
-The web app is the Studio: the wall (a virtualised grid of every work) with sorting by date added or date made and filters for favourites, artist, any number of tags at once and "without tags", all kept in the address; capture from a phone's camera with a quick review; import of files and folders with duplicates flagged; and a page for each work with the drawing on a zoomable stage and, beside it, title, approximate date, medium, state, tags, the artist's story in words or as a recording, comments, pages, and the project file and time-lapse. Photos are straightened and cropped with four corners; the original is kept. There is a trash with undo, profiles with an optional PIN for grown-ups, a light and a dark look, and on a replica a banner with the state of the copy and no way to change anything.
+The web app is the Studio: the wall (a virtualised grid of every work) with sorting by date added or date made and filters for favourites, artist, any number of tags at once and "without tags", all kept in the address; capture from a phone's camera with a quick review; import of files and folders with duplicates flagged; and a page for each work with the drawing on a zoomable stage and, beside it, title, approximate date, medium, state, tags, the artist's story in words or as a recording, comments, pages, and the project file and time-lapse. Photos are straightened and cropped with four corners; the original is kept. There is a trash with undo, profiles with an optional PIN for grown-ups, a light and a dark look, and, on a read-only copy, a banner with the state of the copy and no way to change anything.
 
 Tags are the family's way of grouping, flat and free-form. Drawings are selected on the wall (a Select button, a long press, Shift for a range) and tagged together in a sheet that shows each tag as on all, on some or on none of them; the selection can also go to the trash, with undo. The wall can be grouped by tag, a section per tag under a heading that stays in sight. A Tags page shows every tag as a card with its cover, colour and number of drawings, opens the wall narrowed to a tag, and is where a tag is renamed, coloured, given a cover, merged into another or deleted (the drawings always stay).
 
 The app is the Studio with its tags for now: Worlds and Exhibitions are on hold, to be designed from real use ([docs/PRODUCT.md](docs/PRODUCT.md)), and any other address leads back to the wall.
 
 The app installs on a phone or tablet from the browser ([ADR 0013](docs/adr/0013-installable-web-app.md)): a home-screen icon, its own window, a "Photograph" shortcut, and on Android "Share → DrawTrail" from the gallery into the ordinary import list. A service worker keeps the app's own files on the device, so it opens at once and says so itself when the home server is out of reach; it never stores the library, and a new version announces itself with a Reload button.
+
+The plan ([ADR 0014](docs/adr/0014-macbook-primary-and-device-queue.md)): the parent's MacBook is the primary, the Mac mini edits through it as an installed desktop app and keeps a read-only copy, and the phones use the installed app. Next, in this order ([docs/BACKLOG.md](docs/BACKLOG.md)): the first installation on the MacBook; safe retries on the server (`on_duplicate=skip`, an `Origin` check); an upload queue on the device, a device setup page and an iOS Shortcut for the Photos share sheet; a pass over the UI on phones; the phones checklist; the Mac mini.
 
 Recording in the page, the camera, the long press and the other touch gestures, and everything about the installed app (Android Chrome, iOS Safari, the share sheet, Tailscale's HTTPS) have been tried in desktop browsers only (touch emulated), not yet on the family's phones and iPad: [first run on each device](docs/DEPLOYMENT.md#first-run-on-each-device). Next: [docs/BACKLOG.md](docs/BACKLOG.md).
 
@@ -27,12 +29,10 @@ Recording in the page, the camera, the long press and the other touch gestures, 
 | Document | Contents |
 |---|---|
 | [docs/PRODUCT.md](docs/PRODUCT.md) | What it is, for whom, principles, scope |
-| [docs/CONCEPT_REVIEW.md](docs/CONCEPT_REVIEW.md) | Critique of the first concept, existing analogs, what changed |
 | [docs/DOMAIN_MODEL.md](docs/DOMAIN_MODEL.md) | Entities and invariants |
 | [docs/SYSTEM_DESIGN.md](docs/SYSTEM_DESIGN.md) | How the parts fit: server, storage, capture, backup, testing |
-| [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Installing on the Mac mini and the MacBook, Tailscale, the app on the phones and the iPad, updating, export and restore |
-| [docs/ROADMAP.md](docs/ROADMAP.md) | Milestones and their "done when" |
-| [docs/BACKLOG.md](docs/BACKLOG.md) | Tickets, spikes, open questions |
+| [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Installing on the MacBook (primary) and the Mac mini (live app and copy), Tailscale, the app and the Shortcut on the phones, updating, swapping roles, export and restore |
+| [docs/BACKLOG.md](docs/BACKLOG.md) | Milestones, tickets in order of work, spikes, open questions |
 | [docs/adr/](docs/adr/README.md) | Decision records |
 | [AGENTS.md](AGENTS.md) | Rules for anyone, human or agent, changing this repository |
 
@@ -83,7 +83,7 @@ bun install
 | Restore an export as the library (which must not exist yet) | `DRAWTRAIL_LIBRARY=./restored cargo run -p drawtrail-server -- restore --from backup.zip` |
 | Check the library: database, every original re-hashed, orphans | `cargo run -p drawtrail-server -- verify` |
 | Copy the database consistently to one file | `cargo run -p drawtrail-server -- snapshot --out copy.sqlite` |
-| Install as a service on this Mac (primary, or `--role replica --primary-url URL`) | `scripts/install.sh` |
+| Install as a service on this Mac (primary, or `--role replica --primary-url URL` for the Mac mini's copy) | `scripts/install.sh` |
 | Update an installation: pull, build, snapshot, install, restart, roll back on failure | `scripts/update.sh` |
 | Update another Mac over SSH | `scripts/remote-update.sh <ssh-host> [repo-path]` |
 | Remove the service and its files (never the library) | `scripts/uninstall.sh` |
@@ -153,7 +153,7 @@ Settings (environment variables):
 | Variable | Default | Meaning |
 |---|---|---|
 | `DRAWTRAIL_LIBRARY` | `./library` | Library directory: database and media. Created if missing. The default is git-ignored; keep a real library outside the repository |
-| `DRAWTRAIL_ADDR` | `127.0.0.1:4780` | Address the server listens on. Loopback, with Tailscale Serve in front; `0.0.0.0:4780` opens it to the home network over plain HTTP ([trade-off](docs/DEPLOYMENT.md#the-alternative-listening-on-the-home-network)) |
+| `DRAWTRAIL_ADDR` | `127.0.0.1:4780` | Address the server listens on. Loopback, with Tailscale Serve in front; `0.0.0.0:4780` opens it to the home network over plain HTTP ([trade-off](docs/DEPLOYMENT.md#2-one-address-for-every-device-tailscale-serve)) |
 | `DRAWTRAIL_ROLE` | `primary` | `primary`, or `replica`: a read-only copy of another server's library |
 | `DRAWTRAIL_PRIMARY_URL` | none | For a replica, required: the primary's address, `https://…` or `http://…` |
 | `DRAWTRAIL_SYNC_INTERVAL_SECS` | `300` | For a replica: seconds between pulls |
