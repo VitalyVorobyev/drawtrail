@@ -2,7 +2,7 @@
 
 How the family's machines run DrawTrail. The **parent's MacBook** is the primary: the one library that can be written to. The **Mac mini** shows it as a desktop app for the son to edit in, and keeps a read-only copy as a backup. The phones use the installed web app. Decisions: [ADR 0014](adr/0014-macbook-primary-and-device-queue.md), [ADR 0007](adr/0007-profiles-and-secure-context.md), [ADR 0008](adr/0008-portable-backup.md), [ADR 0012](adr/0012-read-only-replica.md), [ADR 0013](adr/0013-installable-web-app.md).
 
-> **What has and has not been tried.** The scripts were run end to end into a temporary directory with `--no-service`: build, install, update, snapshot, health check, rollback, uninstall. Loading the LaunchAgent, surviving a reboot, Tailscale Serve and the update over SSH have **not** been exercised. The installable app was tried in desktop Chromium against the real server over `http://127.0.0.1`. It has **not** run on Android Chrome, on iOS, from a home screen, through the share sheet or over Tailscale's HTTPS. The iOS Shortcut, the upload queue, the "Set up this device" page and the links between the live app and the copy are the design, not yet built or tried; they are marked *planned* below, and the backlog says when they are done. The Tailscale steps are written from its documentation. The first real installation is the test: correct this guide where it turns out wrong.
+> **What has and has not been tried.** The scripts were run end to end into a temporary directory with `--no-service`: build, install, update, snapshot, health check, rollback, uninstall. Loading the LaunchAgent, surviving a reboot, Tailscale Serve and the update over SSH have **not** been exercised. The installable app, the upload queue (studio stopped and started again, lost answers, reloads), the "Set up this device" page and the links between the live app and the copy were tried in desktop Chromium against the real server over `http://127.0.0.1`. It has **not** run on Android Chrome, on iOS, from a home screen, through the share sheet or over Tailscale's HTTPS. The iOS Shortcut is written from the Shortcuts app's documented actions and has not been built on an iPhone yet. The Tailscale steps are written from its documentation. The first real installation is the test: correct this guide where it turns out wrong.
 
 ## What gets installed
 
@@ -37,7 +37,7 @@ launchctl kickstart -k gui/$(id -u)/dev.drawtrail.server
 
 ### A laptop sleeps
 
-A sleeping or shut MacBook serves nothing. The phones and the mini then say "Can't reach the studio at home". Nothing is lost, but with the lid closed **nothing can be edited**: pictures added from a phone wait on the phone (the upload queue, planned) and arrive when the MacBook is back, and the mini's copy can be browsed meanwhile. If this gets in the way, swap the roles (section 6).
+A sleeping or shut MacBook serves nothing. The phones and the mini then say "Can't reach the studio at home". Nothing is lost, but with the lid closed **nothing can be edited**: pictures added from a phone wait on the phone (the upload queue) and arrive when the MacBook is back, and the mini's copy can be browsed meanwhile. If this gets in the way, swap the roles (section 6).
 
 Optional, to keep it reachable while it sits on its charger with the lid open: System Settings → Battery → Options → "Prevent automatic sleeping on power adapter when the display is off". The family does not need it to use DrawTrail.
 
@@ -81,26 +81,27 @@ A child's device can be added without giving the child the account: sign in on i
 
 **iPhone and iPad (Safari).** Open the address, tap **Share**, then **Add to Home Screen**. Open the app from the home screen and choose who is here again: the installed app keeps its own settings, apart from Safari's. iOS web apps have no "Share → DrawTrail"; on the iPhone use the Shortcut below, anywhere use **+** and **Photograph** in the app.
 
-**Set up this device** (*planned*): a page in the app shows the exact server address and the artist ID to copy, and sets which artist the pictures added on this device belong to. Use it for the Shortcut.
+**Set up this device** (profile menu → "Set up this device", or `/setup`): sets whose drawings this device adds (by default the first child; the camera, **+** and shares all use it, and a capture or a batch can still pick someone else), shows the install steps for this device, and on an iPhone or iPad the Shortcut below with its three values to copy: the upload address, the artist's ID and the ID of the profile that adds them. Do it once on every device.
 
 ### The iPhone Shortcut: "Add to DrawTrail"
 
 This is the share path iOS web apps lack. It relies on the server rule `on_duplicate=skip`: sending the same picture again for the same artist answers the work it already made, so a re-run of the Shortcut adds nothing twice. In the Shortcuts app on the iPhone:
 
 1. New Shortcut. In its details turn on **Show in Share Sheet** and accept **Images**. Name it "Add to DrawTrail".
-2. Add **Receive Images from Share Sheet**.
-3. Add **Repeat with Each**, over the Shortcut Input.
-4. Inside the repeat add **Get Contents of URL**:
+2. Add **Repeat with Each**, over the Shortcut Input.
+3. Inside the repeat add **Get Contents of URL**:
    - URL: `https://<machine>.<tailnet>.ts.net/api/artworks` (copy it from "Set up this device")
    - Method: **POST**
+   - Headers: `X-Drawtrail-Profile` = the "added by" profile ID from "Set up this device" (without it the library's first profile is recorded as the importer)
    - Request Body: **Form**, with three fields: `file`, type File, value *Repeat Item*; `artist_id`, type Text, the artist's ID; `on_duplicate`, type Text, `skip`.
-5. After the repeat add **Show Notification**: "Sent to DrawTrail".
+4. End Repeat.
+5. After the repeat add **Show Notification**: "Sent to DrawTrail" (optional).
 
 In Photos, select pictures, tap Share, then "Add to DrawTrail". Running it twice on the same pictures is harmless: a picture the artist already has is answered with the existing work and nothing new is made. Tailscale must be connected and the MacBook awake. This path has no queue: if it fails, run the Shortcut again.
 
 ### How the app behaves
 
-- **It needs the MacBook.** With Tailscale off, or the MacBook off or asleep, the app opens and says "Can't reach the studio at home", keeps trying and continues by itself. Pictures captured or picked meanwhile wait on the device and are sent when the server answers (*planned*; today nothing can be added in that state).
+- **It needs the MacBook.** With Tailscale off, or the MacBook off or asleep, the app opens and says "Can't reach the studio at home", keeps trying and continues by itself. A device that has reached the server once opens all the same, from its own copy of the profiles; the wall says it shows when the studio is reachable. Pictures captured, picked, shared or added as pages meanwhile wait on the device and are sent when the server answers; "N waiting to be sent" under the top bar opens the list, where an item can be retried or removed. Where the browser keeps no site data (some private modes) or the device is full, the app says the pictures are not kept: then keep the app open until they are sent.
 - **Updates arrive by themselves.** After `scripts/update.sh` on the MacBook, each device fetches the new version in the background the next time the app is opened and shows "A new version of DrawTrail is ready" with **Reload**. If a device seems stuck: close the app completely and open it twice.
 - **Removing it** is removing the icon. On Android that also removes it from the share sheet.
 
@@ -116,7 +117,8 @@ Every device:
 - [ ] Light and dark: the status bar area matches the page in both.
 - [ ] **Photograph** opens the camera. Take three drawings in a row; the screen does not lock between them. All three are on the wall, full resolution, upright.
 - [ ] Turn Tailscale off and open the app: "Can't reach the studio at home" appears. Turn it on: the app continues within a quarter of a minute, or at once with "Try again".
-- [ ] **Lid closed.** Put the MacBook to sleep. Capture a drawing on the phone. Wake the MacBook: the picture arrives by itself, once, with no duplicate.
+- [ ] **Lid closed.** Put the MacBook to sleep. On the phone capture a drawing with two pages, and close the app. Open it again: "2 waiting to be sent" shows. Wake the MacBook: the drawing arrives by itself, once, with both pages and no duplicate.
+- [ ] **Set up this device**: the artist shown is the right one; a capture and **+** start with that artist.
 - [ ] On the MacBook run `scripts/update.sh` with any newer commit. Close the app and open it: "A new version of DrawTrail is ready" appears; Reload shows the new version.
 
 Android phone only:
@@ -149,7 +151,7 @@ scripts/install.sh --role replica --primary-url https://<machine>.<tailnet>.ts.n
 
 The replica starts with an empty library, takes on the primary's identity at its first pull, and from then on pulls every five minutes while the MacBook is reachable: first the originals it lacks (each checked against its SHA-256 before it is stored), then, if anything changed on the MacBook since the last one, a snapshot of the database, which replaces its own in one transaction. A pull with nothing new transfers no snapshot; after the MacBook's server restarts, the first pull takes one in full. A pull that fails leaves the previous copy in place. The copy holds no PINs: an adult's PIN is checked only on the MacBook.
 
-Open `http://127.0.0.1:4780` on the mini for the copy. It is read-only: every change is refused with `read_only_replica`. The copy's banner links to the live studio, and the live app's "Can't reach the studio" screen offers the copy on this Mac (*planned*). Its state:
+Open `http://127.0.0.1:4780` on the mini for the copy. It is read-only: every change is refused with `read_only_replica`. The copy's banner links to the live studio, and the live app's "Can't reach the studio" screen offers the copy on this Mac. Its state:
 
 ```bash
 curl -s http://127.0.0.1:4780/api/sync/status                    # last pull, counts, last error

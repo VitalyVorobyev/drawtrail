@@ -1,7 +1,7 @@
 import type { SendFn } from "../outbox/uploadQueue";
 import { NO_ANSWER, reportStatus } from "../pwa/reachability";
 import { PROFILE_HEADER, apiHeaders } from "./client";
-import { ApiError, CANCELLED, NETWORK_ERROR, TIMEOUT, errorFromBody } from "./errors";
+import { ApiError, BAD_ANSWER, CANCELLED, NETWORK_ERROR, TIMEOUT, errorFromBody } from "./errors";
 import type { ArtworkDetail, Asset, AttachmentRole } from "./types";
 
 export type ProgressFn = (fraction: number) => void;
@@ -24,7 +24,8 @@ export interface UploadOptions {
  * Uses `XMLHttpRequest` because `fetch` cannot report upload progress. Gives up when nothing
  * moves: no byte sent for `STALL_MS`, or no answer `ANSWER_MS` after the last byte, so a big file
  * on a slow line keeps going while a dead connection does not hang. Rejects with an `ApiError`
- * carrying the server's code, `network`, `timeout` or `cancelled`.
+ * carrying the server's code, `network`, `timeout` or `cancelled`; a 2xx whose answer is not JSON
+ * rejects with `bad_answer` (a proxy's page, a cut-off body): what happened is not known.
  */
 function uploadForm<T>(url: string, form: FormData, options: UploadOptions = {}): Promise<{ status: number; body: T }> {
   const { onProgress, signal, actingId } = options;
@@ -61,8 +62,9 @@ function uploadForm<T>(url: string, form: FormData, options: UploadOptions = {})
       } catch {
         // Not JSON; handled below by status.
       }
-      if (xhr.status >= 200 && xhr.status < 300 && body !== null) {
-        resolve({ status: xhr.status, body: body as T });
+      if (xhr.status >= 200 && xhr.status < 300) {
+        if (typeof body === "object" && body !== null) resolve({ status: xhr.status, body: body as T });
+        else reject(new ApiError(xhr.status, BAD_ANSWER));
       } else {
         reject(errorFromBody(xhr.status, body));
       }
@@ -101,26 +103,35 @@ export function uploadArtwork(
   return uploadForm<ArtworkDetail>("/api/artworks", form, options);
 }
 
-/** Adds a page at the end of a work. Resolves with the whole work. */
+/**
+ * Adds a page at the end of a work. Resolves with the whole work. With `skipDuplicate` the server
+ * answers `200` and adds nothing when a page of that work already has these exact bytes.
+ */
 export function uploadPage(
   artworkId: string,
   file: File,
   label: string | null,
-  options: UploadOptions = {},
+  options: UploadOptions & { skipDuplicate?: boolean } = {},
 ): Promise<{ status: number; body: ArtworkDetail }> {
   const form = new FormData();
   if (label) form.append("label", label);
+  if (options.skipDuplicate) form.append("on_duplicate", "skip");
   form.append("file", file, file.name);
   return uploadForm<ArtworkDetail>(`/api/artworks/${encodeURIComponent(artworkId)}/pages`, form, options);
 }
 
-/** How the outbox sends: new works never become a second copy of the same picture by the same artist. */
+/**
+ * How the outbox sends: safe to send again. A new work never becomes a second copy of the same
+ * picture by the same artist, and a page is never added twice to the same work.
+ */
 export const sendUpload: SendFn = async ({ file, target, actingId, signal, onProgress }) => {
-  const options = { actingId, signal, onProgress };
+  const options = { actingId, signal, onProgress, skipDuplicate: true };
   const { status, body } =
     target.kind === "work"
-      ? await uploadArtwork(file, target.artistId, { ...options, skipDuplicate: true })
+      ? await uploadArtwork(file, target.artistId, options)
       : await uploadPage(target.artworkId, file, target.label, options);
+  // Anything but a work (an error page from something in between) is not an answer to rely on.
+  if (typeof body.id !== "string") throw new ApiError(status, BAD_ANSWER);
   return { status, detail: body };
 };
 

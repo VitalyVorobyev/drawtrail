@@ -10,7 +10,7 @@
  * Shared by the service worker and the page; uses only what both have.
  */
 import { announceOutboxChange, newRecordId } from "../outbox/outboxStore";
-import type { OutboxRecord, OutboxStore } from "../outbox/outboxStore";
+import type { NewOutboxItem, OutboxStore } from "../outbox/outboxStore";
 
 /** Where the manifest's `share_target` posts. Must match `public/manifest.webmanifest`. */
 export const SHARE_TARGET_PATH = "/share-target";
@@ -25,23 +25,27 @@ export function filesOfShare(form: FormData): File[] {
   return form.getAll(SHARE_FIELD).filter((value): value is File => typeof value !== "string" && value.size > 0);
 }
 
-/** Outbox records for shared files, in the order shared. The artist is left open: the app gives them this device's. */
-export function shareRecords(files: readonly File[], now = Date.now()): OutboxRecord[] {
+/** Outbox items for shared files, in the order shared. The artist is left open: the app gives them this device's. */
+export function shareItems(files: readonly File[], now = Date.now()): NewOutboxItem[] {
   return files.map((file, index) => ({
-    id: newRecordId(),
-    blob: file,
-    name: file.name,
-    type: file.type,
-    lastModified: file.lastModified,
-    target: { kind: "work", artistId: null, title: "" },
-    source: "share",
-    actingId: null,
-    createdAt: now + index,
-    attempts: 0,
-    lastError: null,
-    failed: false,
-    createdId: null,
-    key: null,
+    record: {
+      id: newRecordId(),
+      name: file.name,
+      type: file.type,
+      lastModified: file.lastModified,
+      size: file.size,
+      target: { kind: "work", artistId: null, title: "" },
+      source: "share",
+      actingId: null,
+      createdAt: now + index,
+      attempts: 0,
+      lastError: null,
+      failed: false,
+      serverErrors: 0,
+      createdId: null,
+      key: null,
+    },
+    bytes: file,
   }));
 }
 
@@ -57,7 +61,8 @@ export async function receiveShare(request: Request, openStore: () => Promise<Ou
     const store = await openStore();
     // A worker's memory is gone as soon as it stops: only a store that keeps them will do.
     if (!store.durable) return `/?${SHARED_PARAM}=${SHARED_FAILED}`;
-    for (const record of shareRecords(files, now)) await store.put(record);
+    // All of the share, or none of it.
+    await store.add(shareItems(files, now));
     announceOutboxChange();
     return `/?${SHARED_PARAM}=${files.length}`;
   } catch {
@@ -116,12 +121,8 @@ function decodeName(value: string | null): string {
   }
 }
 
-/**
- * Takes out everything an older version put aside, oldest share first, and empties that stash.
- * The files are read into memory before anything is deleted, so a failure half-way leaves the
- * stash as it was.
- */
-export async function takeStashedFiles(cache: StashCache): Promise<File[]> {
+/** Reads everything an older version put aside, oldest share first. Leaves the stash as it is. */
+export async function readStashedFiles(cache: StashCache): Promise<File[]> {
   const keys = (await cache.keys())
     .filter((request) => new URL(request.url).pathname.startsWith(LEGACY_KEY_PREFIX))
     .sort((a, b) => a.url.localeCompare(b.url));
@@ -137,6 +138,5 @@ export async function takeStashedFiles(cache: StashCache): Promise<File[]> {
       }),
     );
   }
-  for (const key of keys) await cache.delete(key);
   return files;
 }

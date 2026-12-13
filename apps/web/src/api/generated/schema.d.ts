@@ -895,7 +895,8 @@ export interface components {
             kind: components["schemas"]["ProfileKind"];
         };
         /**
-         * @description What an upload of bytes the artist already has in a work does.
+         * @description What an upload of bytes that are already there does: the artist's in a work, for a new work;
+         *     the work's own, for a further page.
          * @enum {string}
          */
         OnDuplicate: "keep" | "skip";
@@ -939,6 +940,7 @@ export interface components {
             file: string;
             /** @description Optional label of the new page. */
             label?: string | null;
+            on_duplicate?: components["schemas"]["OnDuplicate"] | null;
         };
         /** @description A creation date as precisely as it is known. */
         PartialDate: {
@@ -1718,6 +1720,15 @@ export interface operations {
             };
         };
         responses: {
+            /** @description With `on_duplicate=skip`: a page of the artwork already has these bytes. Nothing was added */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtworkDetail"];
+                };
+            };
             /** @description The artwork with the new page at the end */
             201: {
                 headers: {
@@ -1727,6 +1738,7 @@ export interface operations {
                     "application/json": components["schemas"]["ArtworkDetail"];
                 };
             };
+            /** @description `invalid_request` with the `field` at fault (`label`, `on_duplicate`, `file`) */
             400: {
                 headers: {
                     [name: string]: unknown;

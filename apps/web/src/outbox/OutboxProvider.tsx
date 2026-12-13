@@ -25,11 +25,16 @@ const SENDER_LOCK = "drawtrail-outbox-sender";
 /** This tab, in the outbox's news to other tabs. */
 const TAB_ID = newRecordId();
 
-const patchWork: PatchFn = (artworkId, change) =>
-  patchArtwork(artworkId, {
-    ...(change.title === undefined ? {} : { title: change.title || null }),
-    ...(change.artistId === undefined ? {} : { artist_id: change.artistId }),
-  });
+/** Names a work the outbox created, as whoever added the picture. */
+export const patchWork: PatchFn = (artworkId, change, actingId) =>
+  patchArtwork(
+    artworkId,
+    {
+      ...(change.title === undefined ? {} : { title: change.title || null }),
+      ...(change.artistId === undefined ? {} : { artist_id: change.artistId }),
+    },
+    { actingId },
+  );
 
 export interface OutboxProviderProps {
   children: ReactNode;
@@ -82,7 +87,10 @@ function useSenderLock(): boolean {
 export function OutboxProvider({ children, store, send = sendUpload, patch = patchWork }: OutboxProviderProps) {
   const client = useQueryClient();
   const { deviceArtistId } = useProfile();
-  const role = useLibrary().data?.role;
+  const library = useLibrary();
+  const role = library.data?.role;
+  const { refetch: refetchLibrary } = library;
+  const roleUnknown = role === undefined;
   const [listOpen, setListOpen] = useState(false);
 
   const [engine] = useState(
@@ -110,9 +118,18 @@ export function OutboxProvider({ children, store, send = sendUpload, patch = pat
     return () => engine.setPaused(true);
   }, [engine, sending]);
 
+  const roleUnknownRef = useRef(roleUnknown);
+  useEffect(() => {
+    roleUnknownRef.current = roleUnknown;
+  }, [roleUnknown]);
+
   // Try again at once when the device, the app or the studio comes back; take in what other tabs and the service worker added.
   useEffect(() => {
-    const wake = () => engine.wake();
+    const wake = () => {
+      // The studio's answer to "what are you" failed (an error, not just no answer): ask again, or nothing is ever sent.
+      if (roleUnknownRef.current) void refetchLibrary();
+      engine.wake();
+    };
     const visible = () => {
       if (document.visibilityState !== "visible") return;
       void engine.refresh().then(wake);
@@ -137,7 +154,7 @@ export function OutboxProvider({ children, store, send = sendUpload, patch = pat
       window.removeEventListener("online", wake);
       document.removeEventListener("visibilitychange", visible);
     };
-  }, [engine]);
+  }, [engine, refetchLibrary]);
 
   // Ask the browser, once, to keep the outbox when space runs low. Granted to installed apps; a refusal changes nothing.
   const hasWaiting = state.items.some((item) => item.status !== "done");

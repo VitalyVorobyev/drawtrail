@@ -55,13 +55,13 @@ The Studio, with tags, is the product. What comes after it is decided from real 
 |---|---|---|
 | M0-11 | Derivatives in sRGB: convert embedded colour profiles (for example Display P3 phone photos) when generating thumbnails and previews | A generated wide-gamut fixture yields a derivative with the expected sRGB colours; recipe version bumped |
 
-## 3. Web: upload queue, device setup, whose drawing
+## 3. Web: the upload queue on real phones
+
+The queue, "Set up this device", the device's artist and the links between the live app and the copy are built ([ADR 0014](adr/0014-macbook-primary-and-device-queue.md)) and tried in desktop Chromium only.
 
 | ID | Goal | Done when |
 |---|---|---|
-| M1-28 | Upload queue on the device ([ADR 0014](adr/0014-macbook-primary-and-device-queue.md)): pictures captured, picked or shared are stored in IndexedDB first and sent with `on_duplicate=skip` when the server answers; the queue shows what waits, survives a reload and a restart of the device, and keeps an entry until the server has confirmed it. Replaces the Cache Storage hand-off of ADR 0013 | Capturing with the server unreachable keeps every picture; when it answers each arrives once; killing the app mid-send loses and duplicates nothing |
-| M1-29 | One rule for "whose drawing": a default artist per device, chosen once and used by capture, import and share. A "Set up this device" page shows the server address and artist ID to copy for the iPhone Shortcut | A picture added on a device always goes to that device's artist unless changed on purpose; the page shows both values and copies them |
-| M1-30 | The unreachable screen offers the copy on this Mac (`http://127.0.0.1:4780`) where one runs; the replica banner links to the live studio | On the mini, with the MacBook asleep, the live app leads to the copy; the copy leads back |
+| M1-34 | The outbox's storage on iOS: how many full-resolution photos the home-screen app keeps before it says they are not kept, whether `navigator.storage.persist()` is granted there, and whether a week unused clears what waits | Measured on the iPhone and noted in ADR 0014; if the limit is within reach of a normal capture session, the app warns before it is reached |
 
 ## 4. UI pass on phones
 
@@ -83,7 +83,7 @@ The Studio, with tags, is the product. What comes after it is decided from real 
 
 | ID | Goal | Done when |
 |---|---|---|
-| M1-33 | The mini as the son's studio and a second copy ([DEPLOYMENT](DEPLOYMENT.md), section 4): the live app installed as a desktop web app; the replica installed with `scripts/install.sh --role replica`; an update from the MacBook with `scripts/remote-update.sh`; the role swap tried once in a spare directory | He edits from the mini; with the MacBook asleep the copy can be browsed; the copy equals the primary after a pull; the swap procedure worked as written |
+| M1-33 | The mini as the son's studio and a second copy ([DEPLOYMENT](DEPLOYMENT.md), section 4): the live app installed as a desktop web app; the replica installed with `scripts/install.sh --role replica`; an update from the MacBook with `scripts/remote-update.sh`; the role swap tried once in a spare directory | He edits from the mini; with the MacBook asleep the live app's "can't reach" screen leads to the copy and the copy's banner leads back; the copy equals the primary after a pull; the swap procedure worked as written |
 
 ## Studio, later in M1
 

@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { Outlet, useMatch } from "react-router";
 
 import { errorMessage } from "../api/errors";
@@ -10,6 +10,7 @@ import { restoreArtwork, trashArtwork } from "../api/studio";
 import type { ArtworkSummary } from "../api/types";
 import { eachLimited } from "../lib/eachLimited";
 import { t } from "../messages";
+import { getReachability, subscribeReachability } from "../pwa/reachability";
 import { EmptyWallArt } from "../spaces/art";
 import { TagDot } from "../tags/TagDot";
 import { tagSections } from "../tags/tagLogic";
@@ -83,6 +84,7 @@ export function StudioPage() {
   const client = useQueryClient();
   const { filters, search, setFilters } = useWallFilters();
   const wall = useWall(filters);
+  const unreachable = useSyncExternalStore(subscribeReachability, getReachability, getReachability) === "unreachable";
   const { addFiles, openSheet } = useImport();
   const viewerOpen = useMatch("/works/:id") !== null;
   const readOnly = useReadOnly();
@@ -186,7 +188,10 @@ export function StudioPage() {
             }
           />
         ) : null}
-        {wall.isPending ? (
+        {wall.isPending && unreachable ? (
+          // Opened from the device while the studio sleeps: say what still works, not a spinner for ever.
+          <EmptyState art={<EmptyWallArt />} title={t("wall.offline.title")} body={readOnly ? undefined : t("wall.offline.body")} />
+        ) : wall.isPending ? (
           <div className="grid min-h-[50dvh] place-items-center">
             <Spinner label={t("common.loading")} className="text-ink-muted" />
           </div>

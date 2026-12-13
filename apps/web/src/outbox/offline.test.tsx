@@ -13,7 +13,7 @@ import type { FakeServer } from "../test/harness";
 import { resetToasts } from "../ui/toast";
 import { MemoryOutboxStore } from "./outboxStore";
 
-const sibling = { ...artist, id: "profile-sibling", display_name: "Noa" };
+const sibling = { ...artist, id: "profile-sibling", display_name: "Generated Sibling" };
 
 let server: FakeServer;
 let restoreWidth: () => void;
@@ -64,6 +64,8 @@ describe("a device that has been set up once", () => {
     // The app, not the "can't reach" screen: the shell with whoever is acting.
     expect(await screen.findByText(t("offline.banner"), {}, { timeout: 4000 })).toBeTruthy();
     expect(screen.getByText(t("offline.banner.hint"), { exact: false })).toBeTruthy();
+    // The wall cannot show; it says what still works instead of a spinner.
+    expect(screen.getByRole("heading", { name: t("wall.offline.title") })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: t("profile.loadFailed") })).toBeNull();
 
     await userEvent.upload(screen.getByLabelText(t("capture.button"), { selector: "input" }), photo("drawing.jpg"));
@@ -178,6 +180,11 @@ describe("the setup page", () => {
     const url = screen.getByLabelText<HTMLInputElement>(t("setup.shortcut.url"));
     expect(url.value).toBe(`${window.location.origin}/api/artworks`);
     expect(screen.getByLabelText<HTMLInputElement>(t("setup.shortcut.artist", { name: artist.display_name })).value).toBe(artist.id);
+    // Who added the photos: the header the Shortcut sends, with a copy button of its own.
+    expect(screen.getByLabelText<HTMLInputElement>(t("setup.shortcut.profile", { name: parent.display_name })).value).toBe(parent.id);
+    expect(
+      screen.getByRole("button", { name: t("setup.copy", { what: t("setup.shortcut.profile", { name: parent.display_name }) }) }),
+    ).toBeTruthy();
     expect(screen.getByText(t("setup.shortcut.noQueue"))).toBeTruthy();
     expect(within(screen.getByRole("region", { name: t("setup.install.title") })).getByText(t("install.ios.add"))).toBeTruthy();
 
@@ -203,4 +210,32 @@ test("a read-only copy links to the live studio", async () => {
   renderApp();
   const link = await screen.findByRole("link", { name: t("replica.openLive") });
   expect(link.getAttribute("href")).toBe(replicaLibrary.replica?.primary_url);
+});
+
+test("when the studio failed to say what it is, sending starts once it does: asked again as the device comes back", async () => {
+  actAs(parent.id);
+  const inner = stubServer(server);
+  let libraryBroken = true;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof fetch>((input, init) => {
+      const url = new URL(input instanceof Request ? input.url : String(input), window.location.origin);
+      if (libraryBroken && url.pathname === "/api/library") {
+        return Promise.resolve(
+          new Response(JSON.stringify({ code: "internal" }), { status: 500, headers: { "Content-Type": "application/json" } }),
+        );
+      }
+      return inner(input, init);
+    }),
+  );
+  const uploads = stubUploads();
+  renderApp();
+  await screen.findByRole("heading", { name: t("wall.empty.title") });
+  await userEvent.upload(screen.getByLabelText(t("capture.button"), { selector: "input" }), photo("held.jpg"));
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(uploads).toHaveLength(0);
+
+  libraryBroken = false;
+  window.dispatchEvent(new Event("online"));
+  await waitFor(() => expect(uploads).toHaveLength(1));
 });

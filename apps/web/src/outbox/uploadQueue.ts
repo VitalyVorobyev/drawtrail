@@ -17,11 +17,11 @@
  *
  * No React and no network here: sending is injected.
  */
-import { ApiError } from "../api/errors";
+import { ApiError, BAD_ANSWER, NETWORK_ERROR, ORPHANED, TIMEOUT, UNREADABLE } from "../api/errors";
 import type { ArtworkDetail } from "../api/types";
 import { retryDelaySeconds } from "../pwa/reachability";
 import { byAge, isQuotaError, newRecordId } from "./outboxStore";
-import type { OutboxRecord, OutboxSource, OutboxStore, OutboxTarget } from "./outboxStore";
+import type { OutboxChange, OutboxRecord, OutboxSource, OutboxStore, OutboxTarget, PageTarget } from "./outboxStore";
 
 export type UploadStatus = "queued" | "uploading" | "done" | "failed";
 
@@ -150,10 +150,26 @@ export function isRefusal(error: unknown): boolean {
   return error instanceof ApiError && error.status >= 400 && error.status < 500 && error.status !== 408 && error.status !== 429;
 }
 
-/** No answer at all, or a proxy saying the server behind it is not there. */
+/** No answer at all (the network, or an upload that stopped moving), or a proxy saying the server behind it is not there. */
 export function isUnreachableError(error: unknown): boolean {
-  return error instanceof ApiError && (error.status === 0 || error.status === 502 || error.status === 503 || error.status === 504);
+  if (!(error instanceof ApiError)) return false;
+  if (error.status === 0) return error.code === NETWORK_ERROR || error.code === TIMEOUT;
+  return error.status === 502 || error.status === 503 || error.status === 504;
 }
+
+/** The server's own failure: a 500, or a success it could not have meant. Tried again, but not for ever. */
+export function isServerError(error: unknown): boolean {
+  if (!(error instanceof ApiError) || isUnreachableError(error)) return false;
+  return error.status >= 500 || error.code === BAD_ANSWER;
+}
+
+/** Not tried again by itself: a refusal, or something about the item that another attempt cannot change. */
+export function isFinalError(error: unknown): boolean {
+  return isRefusal(error) || (error instanceof ApiError && (error.code === UNREADABLE || error.code === ORPHANED));
+}
+
+/** After this many server failures for one item, it stops and waits for a person. */
+export const SERVER_ERROR_LIMIT = 5;
 
 function errorCode(error: unknown): string {
   return error instanceof ApiError ? error.code : "unknown";
@@ -164,21 +180,35 @@ function defaultRetryDelayMs(failures: number): number {
   return failures <= 4 ? retryDelaySeconds(failures - 1) * 1000 : Math.min(60, 15 * (failures - 3)) * 1000;
 }
 
+/** Whether the bytes behind a file can still be read (a stored blob can lose them). */
+async function readable(blob: Blob): Promise<boolean> {
+  try {
+    await blob.slice(0, 1).arrayBuffer();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** What is known of the work a page is to join. */
+type WorkState = { state: "known"; artworkId: string } | { state: "waiting" } | { state: "gone" };
+
 interface Entry {
   record: OutboxRecord;
   item: UploadItem;
+  /** The picture, while this page has it in memory. Otherwise read from the outbox when it is sent. */
+  file: File | null;
   /** Still being written to the outbox: not sent before it is. */
   writing: boolean;
+  /** Settles when the first write, and any change made during it, are in the outbox. */
+  written: Promise<boolean>;
   controller: AbortController | null;
   /** Bumped whenever the name or artist of a pending work changes, so a change made mid-send is sent too. */
   version: number;
   /** The artist the work was created with, while that is known. */
   createdArtist: string | null;
-}
-
-function fileOf(record: OutboxRecord): File {
-  if (record.blob instanceof File && record.blob.name === record.name) return record.blob;
-  return new File([record.blob], record.name, { type: record.type, lastModified: record.lastModified });
+  /** Pages that were waiting for the work this item created and now point at it. */
+  repointed: Set<string>;
 }
 
 function itemOf(record: OutboxRecord, seq: number, durable: boolean): UploadItem {
@@ -186,7 +216,7 @@ function itemOf(record: OutboxRecord, seq: number, durable: boolean): UploadItem
     id: record.id,
     seq,
     name: record.name,
-    size: record.blob.size,
+    size: record.size,
     source: record.source,
     target: record.target,
     status: record.failed ? "failed" : "queued",
@@ -218,6 +248,8 @@ export class UploadQueue {
   readonly #done: UploadItem[] = [];
   /** Items this engine sent or removed: a read of the outbox from just before must not bring them back. */
   readonly #gone = new Set<string>();
+  /** The work each item created, for pages that are added after it was sent. Kept when the list is cleared. */
+  readonly #createdBy = new Map<string, string>();
   /** The file keys of done items, so picking the same file again is still noticed. */
   readonly #doneKeys = new Map<string, string>();
   readonly #listeners = new Set<() => void>();
@@ -232,6 +264,8 @@ export class UploadQueue {
   #unanswered = 0;
   #timer: ReturnType<typeof setTimeout> | null = null;
   #storageFull = false;
+  /** First writes, one after the other: in order, and never many pictures read into memory at once. */
+  #writes: Promise<unknown> = Promise.resolve();
   /** Whose works shared pictures become: this device's artist. `null`: they wait. */
   #shareArtist: string | null = null;
 
@@ -268,35 +302,57 @@ export class UploadQueue {
     this.#pump();
   }
 
-  /** Stops or resumes sending. Adding to the outbox goes on either way. */
+  /**
+   * Stops or resumes sending. Adding to the outbox goes on either way. On resuming, the outbox is
+   * read first and its records taken as they are: another tab may have sent or changed them.
+   */
   setPaused(paused: boolean): void {
     if (this.#paused === paused) return;
     this.#paused = paused;
     this.#emit();
     if (paused) this.#schedule();
+    else if (this.#state.loaded) void this.refresh(true);
     else this.#pump();
   }
 
   /**
    * Reads the outbox again and takes in what another tab or the service worker put there. Items
-   * this engine knows but that are gone from the outbox were sent or removed elsewhere.
+   * this engine knows but that are gone from the outbox were sent or removed elsewhere. With
+   * `adopt` (by default while another tab sends), records it knows are taken as the outbox has
+   * them: the sending tab changed them. When the outbox cannot be read, nothing changes: a failed
+   * read is not an empty one.
    */
-  async refresh(): Promise<void> {
+  async refresh(adopt = this.#paused): Promise<void> {
     const store = this.#store;
     if (!store) return;
     let records: OutboxRecord[];
     try {
       records = await store.list();
     } catch {
-      records = [];
+      if (!this.#state.loaded) this.#loaded(store.durable ? "durable" : "memory");
+      return;
     }
-    const present = new Set(records.map((record) => record.id));
+    const stored = new Map(records.map((record) => [record.id, record]));
     let changed = false;
     if (this.#state.loaded) {
       for (const [id, entry] of this.#entries) {
-        if (present.has(id) || entry.writing || entry.controller || !entry.item.durable) continue;
-        this.#entries.delete(id);
-        changed = true;
+        if (entry.writing || entry.controller || !entry.item.durable) continue;
+        const record = stored.get(id);
+        if (!record) {
+          this.#entries.delete(id);
+          changed = true;
+        } else if (adopt) {
+          // As the tab that sends left it: a page pointed at its work, an item given up on, a name.
+          entry.record = record;
+          entry.item = {
+            ...entry.item,
+            target: record.target,
+            attempts: record.attempts,
+            status: record.failed ? "failed" : "queued",
+            error: record.lastError ? new ApiError(0, record.lastError) : null,
+          };
+          changed = true;
+        }
       }
     }
     for (const record of records) {
@@ -304,10 +360,13 @@ export class UploadQueue {
       this.#entries.set(record.id, {
         record,
         item: itemOf(record, this.#seq++, store.durable),
+        file: null,
         writing: false,
+        written: Promise.resolve(store.durable),
         controller: null,
         version: 0,
         createdArtist: null,
+        repointed: new Set(),
       });
       this.#lastCreatedAt = Math.max(this.#lastCreatedAt, record.createdAt);
       changed = true;
@@ -318,12 +377,17 @@ export class UploadQueue {
   }
 
   /**
-   * Adds pictures to the outbox, in order. Returns their IDs, and how many were skipped because
-   * the same file is already in the list (waiting, on its way or done). A skipped file that had
-   * failed is tried again.
+   * Adds pictures to the outbox, in order. Returns their IDs, how many were skipped because the
+   * same file is already in the list (waiting, on its way or done), and whether all of them are
+   * kept on the device once written. A skipped file that had failed is tried again.
    */
-  enqueue(files: Iterable<File>, target: OutboxTarget, options: EnqueueOptions): { ids: string[]; skipped: number } {
+  enqueue(
+    files: Iterable<File>,
+    target: OutboxTarget,
+    options: EnqueueOptions,
+  ): { ids: string[]; skipped: number; written: Promise<boolean> } {
     const ids: string[] = [];
+    const writes: Promise<boolean>[] = [];
     const retried: string[] = [];
     let skipped = 0;
     const known = new Map<string, UploadItem>();
@@ -346,17 +410,18 @@ export class UploadQueue {
       this.#lastCreatedAt = createdAt;
       const record: OutboxRecord = {
         id: newRecordId(),
-        blob: file,
         name: file.name,
         type: file.type,
         lastModified: file.lastModified,
-        target: { ...target },
+        size: file.size,
+        target: this.#pointed({ ...target }),
         source: options.source,
         actingId: options.actingId,
         createdAt,
         attempts: 0,
         lastError: null,
         failed: false,
+        serverErrors: 0,
         createdId: null,
         key,
       };
@@ -364,19 +429,26 @@ export class UploadQueue {
         record,
         // Assumed kept until the write says otherwise, so a write in progress does not read as a warning.
         item: itemOf(record, this.#seq++, this.#store?.durable ?? true),
+        file,
         writing: true,
+        written: Promise.resolve(false),
         controller: null,
         version: 0,
         createdArtist: null,
+        repointed: new Set(),
       };
       this.#entries.set(record.id, entry);
+      this.#noteRepointed(entry);
       if (key !== null) known.set(key, entry.item);
       ids.push(record.id);
-      void this.#write(entry);
+      const write = this.#writes.then(() => this.#write(entry));
+      this.#writes = write;
+      entry.written = write;
+      writes.push(write);
     }
     if (ids.length > 0) this.#emit();
     for (const id of retried) this.retry(id);
-    return { ids, skipped };
+    return { ids, skipped, written: Promise.all(writes).then((kept) => kept.every(Boolean)) };
   }
 
   /**
@@ -398,12 +470,17 @@ export class UploadQueue {
     return true;
   }
 
-  /** Tries an item again now: one the server refused, or one waiting for its next attempt. */
+  /**
+   * Tries an item again now: one that failed, or one waiting for its next attempt. A page whose
+   * work is gone without a trace becomes a work of its own.
+   */
   retry(id: string): void {
     const entry = this.#entries.get(id);
     if (!entry || entry.item.status === "uploading") return;
-    entry.record = { ...entry.record, failed: false };
-    this.#patchItem(entry, { status: "queued", retryAt: null });
+    let { target } = entry.record;
+    if (target.kind === "page" && this.#workOf(target).state === "gone") target = { kind: "work", artistId: null, title: "" };
+    entry.record = { ...entry.record, target, failed: false, serverErrors: 0 };
+    this.#patchItem(entry, { status: "queued", retryAt: null, target });
     this.#pauseUntil = 0;
     void this.#persist(entry);
     this.#pump();
@@ -437,6 +514,7 @@ export class UploadQueue {
     this.#entries.delete(id);
     this.#gone.add(id);
     const { record } = entry;
+    const changed: OutboxRecord[] = [];
     if (record.target.kind === "work" && record.createdId === null) {
       const dependents = [...this.#entries.values()]
         .filter((other) => other.record.target.kind === "page" && other.record.target.workItemId === id)
@@ -444,10 +522,15 @@ export class UploadQueue {
       const [heir, ...rest] = dependents;
       if (heir) {
         this.#retarget(heir, { kind: "work", artistId: record.target.artistId, title: record.target.title });
-        for (const other of rest) this.#retarget(other, { kind: "page", artworkId: null, workItemId: heir.record.id, label: null });
+        changed.push(heir.record);
+        for (const other of rest) {
+          this.#retarget(other, { kind: "page", artworkId: null, workItemId: heir.record.id, label: null });
+          changed.push(other.record);
+        }
       }
     }
-    void this.#forget(id);
+    // The heirs and the removal together: never a page pointing at an item that is gone.
+    void this.#commit({ put: changed, delete: [id] });
     this.#emit();
     this.#pump();
   }
@@ -497,10 +580,42 @@ export class UploadQueue {
     this.#emit();
   }
 
+  /** Changes where an item goes, in memory. Written to the outbox by the caller. */
   #retarget(entry: Entry, target: OutboxTarget): void {
     entry.record = { ...entry.record, target };
     this.#patchItem(entry, { target });
-    void this.#persist(entry);
+  }
+
+  /** For a page to join a work: what is known of that work now. */
+  #workOf(target: PageTarget): WorkState {
+    if (target.artworkId) return { state: "known", artworkId: target.artworkId };
+    const creatorId = target.workItemId;
+    if (!creatorId) return { state: "gone" };
+    const creator = this.#entries.get(creatorId);
+    if (creator) return creator.record.createdId ? { state: "known", artworkId: creator.record.createdId } : { state: "waiting" };
+    const created = this.#createdBy.get(creatorId);
+    return created ? { state: "known", artworkId: created } : { state: "gone" };
+  }
+
+  /** A page target pointed at its work, if the item that creates it has done so. */
+  #pointed(target: OutboxTarget): OutboxTarget {
+    if (target.kind !== "page" || target.artworkId) return target;
+    const work = this.#workOf(target);
+    return work.state === "known" ? { ...target, artworkId: work.artworkId, workItemId: null } : target;
+  }
+
+  /** Remembers that a page was pointed at the work its creator made, so the creator's removal from the outbox takes it along. */
+  #noteRepointed(entry: Entry): void {
+    for (const creator of this.#entries.values()) {
+      if (
+        creator !== entry &&
+        creator.record.createdId &&
+        entry.record.target.kind === "page" &&
+        entry.record.target.artworkId === creator.record.createdId
+      ) {
+        creator.repointed.add(entry.record.id);
+      }
+    }
   }
 
   async #storeReady(): Promise<OutboxStore | null> {
@@ -512,50 +627,56 @@ export class UploadQueue {
     }
   }
 
-  /** First write of a new item. Until it is done the item is not sent: nothing leaves that is not kept. */
-  async #write(entry: Entry): Promise<void> {
+  /**
+   * First write of a new item. Until it is done the item is not sent: nothing leaves that is not
+   * kept. A change made meanwhile (a page pointed at its work, a name typed) is written right
+   * after. Resolves with whether the item is kept on the device; never rejects.
+   */
+  async #write(entry: Entry): Promise<boolean> {
     const store = await this.#storeReady();
     let durable = false;
-    if (store) {
+    const written = entry.record;
+    if (store && entry.file) {
       try {
-        await store.put(entry.record);
+        await store.add([{ record: written, bytes: entry.file }]);
         durable = store.durable;
         this.#options.onStoreChanged?.();
       } catch (error) {
         // Out of space, or the store broke: the picture still goes, from memory, and the person is told.
-        if (isQuotaError(error) || store.durable) this.#storageFull = true;
+        if (isQuotaError(error)) this.#storageFull = true;
       }
     }
     entry.writing = false;
     if (this.#entries.get(entry.record.id) !== entry) {
       // Removed while it was being written.
-      void this.#forget(entry.record.id);
-      return;
+      if (durable) await this.#commit({ delete: [entry.record.id] });
+      return false;
     }
     this.#patchItem(entry, { durable });
+    if (durable && entry.record !== written) await this.#persist(entry);
     this.#pump();
+    return durable;
   }
 
+  /** Writes an item's record again (its counters, its target). */
   async #persist(entry: Entry): Promise<void> {
     if (entry.writing || !entry.item.durable) return;
-    const store = await this.#storeReady();
-    if (!store || this.#entries.get(entry.record.id) !== entry) return;
-    try {
-      await store.put(entry.record);
-      this.#options.onStoreChanged?.();
-    } catch {
-      // The earlier copy stays; at worst a counter or a retarget is redone after a restart.
-    }
+    if (this.#entries.get(entry.record.id) !== entry) return;
+    await this.#commit({ put: [entry.record] });
   }
 
-  async #forget(id: string): Promise<void> {
+  /** Writes changes to the outbox together. */
+  async #commit(change: OutboxChange): Promise<void> {
+    if ((change.put?.length ?? 0) === 0 && (change.delete?.length ?? 0) === 0) return;
     const store = await this.#storeReady();
     if (!store) return;
     try {
-      await store.delete(id);
+      await store.apply(change);
       this.#options.onStoreChanged?.();
     } catch {
-      // Left in the outbox: sent again at the next start, where `on_duplicate=skip` keeps it from becoming a copy.
+      // The outbox keeps what it had. An item left in it is sent again at the next start; with
+      // `on_duplicate=skip` (works and pages alike) the server then adds nothing it already has.
+      // Pages still pointing at a work item that is gone are shown as such, never left waiting.
     }
   }
 
@@ -563,12 +684,7 @@ export class UploadQueue {
   #blocked(entry: Entry): boolean {
     const { record } = entry;
     const { target } = record;
-    if (target.kind === "page" && !target.artworkId) {
-      const creator = target.workItemId ? this.#entries.get(target.workItemId) : undefined;
-      // The work it was to join is gone without a trace: nothing to add the page to.
-      if (!creator) return true;
-      if (creator.record.createdId === null) return true;
-    }
+    if (target.kind === "page" && !target.artworkId) return true;
     if (target.kind === "work" && target.artistId === null && record.createdId === null && !this.#shareArtist) return true;
     const key = workKey(record);
     for (const other of this.#entries.values()) {
@@ -579,8 +695,32 @@ export class UploadQueue {
     return false;
   }
 
+  /**
+   * Pages waiting for a work: pointed at it once it exists; given up on, for a person to decide,
+   * when the item that was to create it is gone without a trace (removed in another tab, or lost).
+   */
+  #resolvePages(): void {
+    for (const entry of this.#entries.values()) {
+      const { target } = entry.record;
+      if (target.kind !== "page" || target.artworkId || entry.writing || entry.item.status !== "queued") continue;
+      const work = this.#workOf(target);
+      if (work.state === "gone") {
+        const error = new ApiError(0, ORPHANED);
+        entry.record = { ...entry.record, failed: true, lastError: ORPHANED };
+        this.#patchItem(entry, { status: "failed", error, retryAt: null });
+        void this.#persist(entry);
+      } else if (work.state === "known") {
+        this.#retarget(entry, { ...target, artworkId: work.artworkId, workItemId: null });
+        const creator = target.workItemId ? this.#entries.get(target.workItemId) : undefined;
+        creator?.repointed.add(entry.record.id);
+        if (!creator) void this.#persist(entry);
+      }
+    }
+  }
+
   #pump(): void {
     if (this.#paused || !this.#state.loaded) return;
+    this.#resolvePages();
     const now = Date.now();
     if (now < this.#pauseUntil) {
       this.#schedule();
@@ -644,16 +784,24 @@ export class UploadQueue {
       if (entry.record.key) this.#doneKeys.set(id, entry.record.key);
       this.#unanswered = 0;
       this.#emit();
-      await this.#forget(id);
+      // Out of the outbox together with the pages now pointing at its work, once those are written:
+      // a restart never finds a page waiting for an item that is gone.
+      const dependents = [...entry.repointed].map((other) => this.#entries.get(other)).filter((other) => other !== undefined);
+      await Promise.all(dependents.map((other) => other.written));
+      await this.#commit({
+        put: dependents.filter((other) => this.#entries.get(other.record.id) === other && other.item.durable).map((other) => other.record),
+        delete: [id],
+      });
       this.#options.onLanded?.(item, detail, created);
     } catch (error) {
       if (this.#entries.get(id) !== entry) return;
       const attempts = entry.record.attempts + 1;
-      if (isRefusal(error)) {
-        entry.record = { ...entry.record, attempts, lastError: errorCode(error), failed: true };
+      const serverErrors = entry.record.serverErrors + (isServerError(error) ? 1 : 0);
+      if (isFinalError(error) || serverErrors >= SERVER_ERROR_LIMIT) {
+        entry.record = { ...entry.record, attempts, serverErrors, lastError: errorCode(error), failed: true };
         this.#patchItem(entry, { status: "failed", error, attempts, retryAt: null });
       } else {
-        entry.record = { ...entry.record, attempts, lastError: errorCode(error) };
+        entry.record = { ...entry.record, attempts, serverErrors, lastError: errorCode(error) };
         const retryAt = Date.now() + this.#retryDelayMs(attempts);
         this.#patchItem(entry, { status: "queued", error, attempts, retryAt, progress: 0 });
         if (isUnreachableError(error)) {
@@ -669,6 +817,25 @@ export class UploadQueue {
     }
   }
 
+  /** The picture to send: from memory if this page still has it, else from the outbox. Rejects with `unreadable` when neither can be read. */
+  async #fileOf(entry: Entry): Promise<File> {
+    const { record } = entry;
+    if (entry.file && (await readable(entry.file))) return entry.file;
+    const store = await this.#storeReady();
+    let stored: Blob | null = null;
+    try {
+      stored = store ? await store.bytes(record.id) : null;
+    } catch {
+      stored = null;
+    }
+    if (stored && (await readable(stored))) {
+      const file = new File([stored], record.name, { type: record.type, lastModified: record.lastModified });
+      entry.file = file;
+      return file;
+    }
+    throw new ApiError(0, UNREADABLE);
+  }
+
   /** Sends one item: creates the work or adds the page, then names a new work if it has a name waiting. */
   async #deliver(
     entry: Entry,
@@ -676,11 +843,11 @@ export class UploadQueue {
     onProgress: (fraction: number) => void,
   ): Promise<{ detail: ArtworkDetail; created: boolean; existed: boolean; duplicate: boolean }> {
     const { record } = entry;
-    const file = fileOf(record);
     const { target } = record;
     if (target.kind === "page") {
       const artworkId = target.artworkId;
-      if (!artworkId) throw new ApiError(0, "unknown");
+      if (!artworkId) throw new ApiError(0, ORPHANED);
+      const file = await this.#fileOf(entry);
       const sent = await this.#options.send({
         file,
         target: { kind: "page", artworkId, label: target.label },
@@ -688,7 +855,7 @@ export class UploadQueue {
         signal,
         onProgress,
       });
-      return { detail: sent.detail, created: false, existed: false, duplicate: false };
+      return { detail: sent.detail, created: false, existed: sent.status === 200, duplicate: false };
     }
 
     let detail: ArtworkDetail | null = null;
@@ -697,18 +864,25 @@ export class UploadQueue {
     if (record.createdId === null) {
       const artistId = target.artistId ?? this.#shareArtist;
       if (!artistId) throw new ApiError(0, "unknown");
+      const file = await this.#fileOf(entry);
       const sent = await this.#options.send({ file, target: { kind: "work", artistId }, actingId: record.actingId, signal, onProgress });
       detail = sent.detail;
       existed = sent.status === 200;
       duplicate = !existed && sent.detail.duplicate_of.length > 0;
       entry.createdArtist = artistId;
       entry.record = { ...entry.record, createdId: sent.detail.id, target: { ...entry.record.target, artistId } as OutboxTarget };
-      // Later pages of this work can go now; written down first, so a restart sends them to it too.
+      this.#createdBy.set(record.id, sent.detail.id);
+      // Later pages of this work can go now; written down with the work's ID in one go, so a
+      // restart sends them to it too.
+      const pages: OutboxRecord[] = [];
       for (const other of this.#entries.values()) {
         if (other.record.target.kind === "page" && other.record.target.workItemId === record.id) {
           this.#retarget(other, { ...other.record.target, artworkId: sent.detail.id, workItemId: null });
+          entry.repointed.add(other.record.id);
+          pages.push(other.record);
         }
       }
+      void this.#commit({ put: [entry.record, ...pages] });
     }
     // The name typed on the capture screen, and an artist changed after the photo was sent.
     for (;;) {

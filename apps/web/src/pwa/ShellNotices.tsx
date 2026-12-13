@@ -22,7 +22,7 @@ import {
 import { LOCAL_COPY_URL, offerLocalCopyHere } from "./localCopy";
 import { getReachability, probeServer, subscribeReachability } from "./reachability";
 import { applyUpdate, isUpdateReady, subscribeUpdateReady } from "./serviceWorker";
-import { SHARED_PARAM, sharedOutcome, takeLegacySharedFiles } from "./sharedFiles";
+import { SHARED_PARAM, moveLegacySharedFiles, sharedOutcome } from "./sharedFiles";
 import { useAutoRetry } from "./useAutoRetry";
 
 /**
@@ -203,9 +203,9 @@ function ShareIntake() {
   const handled = useRef(false);
 
   useEffect(() => {
-    void takeLegacySharedFiles().then((files) => {
-      if (files.length > 0) engine.enqueue(files, { kind: "work", artistId: null, title: "" }, { source: "share", actingId: null });
-    });
+    void moveLegacySharedFiles(
+      (files) => engine.enqueue(files, { kind: "work", artistId: null, title: "" }, { source: "share", actingId: null }).written,
+    );
   }, [engine]);
 
   useEffect(() => {

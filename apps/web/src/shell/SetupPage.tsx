@@ -104,12 +104,21 @@ function InstallSteps({ platform }: { platform: Platform }) {
   );
 }
 
-function ShortcutRecipe({ artistName, artistId }: { artistName: string; artistId: string }) {
+interface ShortcutValues {
+  artistName: string;
+  artistId: string;
+  /** Recorded as who added the photos (the request header). */
+  actingName: string;
+  actingId: string;
+}
+
+function ShortcutRecipe({ artistName, artistId, actingName, actingId }: ShortcutValues) {
   return (
     <>
       <p>{t("setup.shortcut.intro")}</p>
       <CopyValue label={t("setup.shortcut.url")} value={shortcutUploadUrl(window.location.origin)} />
       <CopyValue label={t("setup.shortcut.artist", { name: artistName })} value={artistId} />
+      <CopyValue label={t("setup.shortcut.profile", { name: actingName })} value={actingId} />
       <ol className="flex list-decimal flex-col gap-2 pl-6">
         {SHORTCUT_STEPS.map((key) => (
           <li key={key}>{t(key)}</li>
@@ -129,6 +138,7 @@ export function SetupPage() {
   const { acting, profiles, openPicker, deviceArtistId, setDeviceArtist } = useProfile();
   const [platform] = useState(() => detectPlatform(navigator));
   const artist = profiles.find((profile) => profile.id === deviceArtistId) ?? acting;
+  const shortcut = { artistName: artist.display_name, artistId: artist.id, actingName: acting.display_name, actingId: acting.id };
 
   return (
     <div className="mx-auto flex max-w-2xl flex-col gap-4 px-4 pt-4 pb-16 sm:px-6">
@@ -161,12 +171,12 @@ export function SetupPage() {
 
       <Section title={t("setup.shortcut.title")}>
         {platform === "ios" ? (
-          <ShortcutRecipe artistName={artist.display_name} artistId={artist.id} />
+          <ShortcutRecipe {...shortcut} />
         ) : (
           <details>
             <summary className="cursor-pointer font-display font-semibold text-accent">{t("setup.shortcut.show")}</summary>
             <div className="mt-3 flex flex-col gap-3">
-              <ShortcutRecipe artistName={artist.display_name} artistId={artist.id} />
+              <ShortcutRecipe {...shortcut} />
             </div>
           </details>
         )}

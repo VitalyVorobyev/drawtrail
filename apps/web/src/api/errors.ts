@@ -6,6 +6,12 @@ export const NETWORK_ERROR = "network";
 export const CANCELLED = "cancelled";
 /** An upload that stopped moving and was given up on. */
 export const TIMEOUT = "timeout";
+/** A success whose answer was not the work it should be: tried again (safely, with `on_duplicate=skip`). */
+export const BAD_ANSWER = "bad_answer";
+/** A waiting picture whose bytes this device can no longer read. */
+export const UNREADABLE = "unreadable";
+/** A later page of a work whose first picture is gone from this device without reaching the studio. */
+export const ORPHANED = "orphaned";
 
 /** A failed API call: the server's stable `code` (ADR 0011), never prose. */
 export class ApiError extends Error {

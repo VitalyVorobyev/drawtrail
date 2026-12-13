@@ -88,14 +88,15 @@ export const messages = {
   "setup.shortcut.title": "Share photos from an iPhone or iPad",
   "setup.shortcut.show": "Show how",
   "setup.shortcut.intro":
-    "On an iPhone or iPad a web app cannot appear in the Share menu. A Shortcut can: it sends shared photos straight to the studio. It needs these two values:",
+    "On an iPhone or iPad a web app cannot appear in the Share menu. A Shortcut can: it sends shared photos straight to the studio. It needs these three values:",
   "setup.shortcut.url": "Upload address",
   "setup.shortcut.artist": "Artist: {name}",
+  "setup.shortcut.profile": "Added by: {name}",
   "setup.shortcut.step1":
     "Open Shortcuts and make a new shortcut. In its details, turn on “Show in Share Sheet” and let it receive Images.",
   "setup.shortcut.step2": "Add “Repeat with Each”, repeating over Shortcut Input.",
   "setup.shortcut.step3":
-    "Inside the repeat, add “Get Contents of URL” with the upload address. Method: POST. Request Body: Form. Add three fields: file = Repeat Item (type File), artist_id = the artist value above (type Text), on_duplicate = skip (type Text).",
+    "Inside the repeat, add “Get Contents of URL” with the upload address. Method: POST. Request Body: Form. Under Headers, add X-Drawtrail-Profile = the “added by” value above. Add three fields: file = Repeat Item (type File), artist_id = the artist value above (type Text), on_duplicate = skip (type Text).",
   "setup.shortcut.step4": "End Repeat.",
   "setup.shortcut.step5": "If you like, add “Show Notification” at the end, to see that it went.",
   "setup.shortcut.step6": "Name the shortcut “Add to DrawTrail”. Then in Photos: choose pictures, Share, Add to DrawTrail.",
@@ -139,6 +140,8 @@ export const messages = {
   "wall.empty.action": "Add drawings",
   "wall.add": "Add drawings",
   "wall.loadFailed": "The wall could not be loaded.",
+  "wall.offline.title": "The wall shows when the studio is reachable",
+  "wall.offline.body": "Pictures you add now wait on this device and go to the studio by themselves.",
   "wall.loadingMore": "Fetching more drawings…",
   "wall.dropHint": "Drop to pin them to the wall",
   "wall.tile.untitled": "Untitled drawing",
@@ -543,6 +546,9 @@ export const messages = {
   "error.internal": "Something broke inside the studio. Nothing was lost. Try again.",
   "error.cancelled": "Stopped before it finished.",
   "error.timeout": "The upload stopped moving and was given up. It is tried again by itself.",
+  "error.bad_answer": "The studio's answer did not come through. It is sent again; nothing is added twice.",
+  "error.unreadable": "This device can no longer read this picture. Remove it and add it again from the gallery.",
+  "error.orphaned": "The first photo of this drawing is gone. Try again to make this a drawing of its own, or remove it.",
   "error.unknown": "Something unexpected went wrong. Try again.",
 } as const;
 

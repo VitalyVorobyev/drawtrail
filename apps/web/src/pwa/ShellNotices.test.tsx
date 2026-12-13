@@ -12,7 +12,7 @@ import { resetToasts } from "../ui/toast";
 import { FakeCache, fakeCacheStorage } from "./fakeCache";
 import { listenForInstallPrompt } from "./installHint";
 import { reportStatus, resetReachability } from "./reachability";
-import { LEGACY_SHARE_CACHE, shareRecords, stashFilesLegacy } from "./shareStash";
+import { LEGACY_SHARE_CACHE, shareItems, stashFilesLegacy } from "./shareStash";
 
 let server: FakeServer;
 let restoreWidth: () => void;
@@ -54,7 +54,7 @@ function sharedPicture(name: string, index = 0): File {
 /** Puts pictures into the outbox the way the service worker does after a share. */
 async function shareWaiting(names: string[]): Promise<MemoryOutboxStore> {
   const store = new MemoryOutboxStore(true);
-  for (const record of shareRecords(names.map((name, index) => sharedPicture(name, index)))) await store.put(record);
+  await store.add(shareItems(names.map((name, index) => sharedPicture(name, index))));
   return store;
 }
 
@@ -104,10 +104,25 @@ test("pictures an older version left in Cache Storage move into the outbox and g
   const uploads = stubUploads();
   const cache = new FakeCache();
   await stashFilesLegacy(cache, [sharedPicture("old-share.jpg")], "batch");
-  vi.stubGlobal("caches", fakeCacheStorage({ [LEGACY_SHARE_CACHE]: cache }));
+  const storage = fakeCacheStorage({ [LEGACY_SHARE_CACHE]: cache });
+  vi.stubGlobal("caches", storage);
   renderApp();
   await waitFor(() => expect(uploads.map((upload) => upload.file?.name)).toEqual(["old-share.jpg"]));
-  expect(cache.entries.size).toBe(0);
+  expect(await storage.has(LEGACY_SHARE_CACHE)).toBe(false);
+});
+
+test("old shares stay where they are while this device cannot keep them in the outbox", async () => {
+  actAs(artist.id);
+  stubServer(server);
+  stubUploads();
+  const cache = new FakeCache();
+  await stashFilesLegacy(cache, [sharedPicture("old-share.jpg")], "batch");
+  const storage = fakeCacheStorage({ [LEGACY_SHARE_CACHE]: cache });
+  vi.stubGlobal("caches", storage);
+  renderApp("/", new MemoryOutboxStore(false));
+  await screen.findByRole("heading", { name: t("wall.empty.title") });
+  await waitFor(() => expect(screen.getByText(t("outbox.notKept"))).toBeTruthy());
+  expect(await storage.has(LEGACY_SHARE_CACHE)).toBe(true);
 });
 
 test("a share that did not arrive is said once, and nothing opens", async () => {

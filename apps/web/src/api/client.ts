@@ -104,10 +104,20 @@ export function apiPost<P extends JsonPostPath>(path: P, body: BodyOf<paths[P]["
  * the caller names the result type from the contract with `Ok<"operation_id">`. A `204` resolves
  * with `null`.
  */
-export function apiSend<T>(method: "POST" | "PUT" | "PATCH" | "DELETE", url: string, body?: unknown): Promise<T> {
+export function apiSend<T>(
+  method: "POST" | "PUT" | "PATCH" | "DELETE",
+  url: string,
+  body?: unknown,
+  options: { actingId?: string | null } = {},
+): Promise<T> {
+  const extra = {
+    ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+    // As someone other than whoever is acting now: who added a picture that is sent later.
+    ...(options.actingId ? { [PROFILE_HEADER]: options.actingId } : {}),
+  };
   return send<T>(url, {
     method,
-    headers: apiHeaders(body === undefined ? undefined : { "Content-Type": "application/json" }),
+    headers: apiHeaders(extra),
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
 }

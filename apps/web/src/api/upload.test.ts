@@ -10,6 +10,7 @@ interface FakeRequest {
   progress: (loaded: number, total: number) => void;
   allSent: () => void;
   respond: (status: number, body: unknown) => void;
+  respondText: (status: number, text: string) => void;
 }
 
 /** An `XMLHttpRequest` the test drives: progress, end of upload, answer. */
@@ -59,6 +60,11 @@ function stubXhr(): FakeRequest[] {
           this.responseText = JSON.stringify(body);
           this.#fire("load");
         },
+        respondText: (status, text) => {
+          this.status = status;
+          this.responseText = text;
+          this.#fire("load");
+        },
       });
     };
   }
@@ -90,7 +96,7 @@ test("a new work asks the studio not to make a second copy, as the profile that 
   expect(await sent).toEqual({ status: 200, detail: { id: "w-old" } });
 });
 
-test("a page carries its label", async () => {
+test("a page carries its label, and asks the studio not to add it twice", async () => {
   const requests = stubXhr();
   const sent = sendUpload({
     file: picture,
@@ -100,9 +106,19 @@ test("a page carries its label", async () => {
     onProgress: () => {},
   });
   expect(requests[0]?.url).toBe("/api/artworks/w%201/pages");
-  expect(requests[0]?.fields).toEqual({ label: "Back" });
+  expect(requests[0]?.fields).toEqual({ label: "Back", on_duplicate: "skip" });
   requests[0]?.respond(201, { id: "w 1" });
   expect((await sent).status).toBe(201);
+});
+
+test("a success whose answer is not a work did not surely happen: it is to be sent again", async () => {
+  const requests = stubXhr();
+  const notJson = sendUpload({ file: picture, target: { kind: "work", artistId: "a" }, actingId: null, signal, onProgress: () => {} });
+  requests[0]?.respondText(200, "<html>proxy</html>");
+  await expect(notJson).rejects.toEqual(new ApiError(200, "bad_answer"));
+  const notAWork = sendUpload({ file: picture, target: { kind: "work", artistId: "a" }, actingId: null, signal, onProgress: () => {} });
+  requests[1]?.respond(201, { ok: true });
+  await expect(notAWork).rejects.toEqual(new ApiError(201, "bad_answer"));
 });
 
 test("a big file keeps going as long as bytes move; an upload that stops moving is given up", async () => {

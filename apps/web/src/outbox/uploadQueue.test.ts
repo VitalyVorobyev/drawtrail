@@ -38,6 +38,33 @@ function made(id: string, overrides: Partial<ArtworkDetail> = {}): ArtworkDetail
   return { ...detailOf(work(id)), ...overrides };
 }
 
+/** A record as an earlier start left it in the outbox. */
+function stored(
+  id: string,
+  name: string,
+  target: OutboxTarget,
+  createdAt: number,
+  source: OutboxRecord["source"] = "capture",
+): OutboxRecord {
+  return {
+    id,
+    name,
+    type: "image/png",
+    lastModified: 7,
+    size: 9,
+    target,
+    source,
+    actingId: null,
+    createdAt,
+    attempts: 0,
+    lastError: null,
+    failed: false,
+    serverErrors: 0,
+    createdId: null,
+    key: null,
+  };
+}
+
 const newWork = (artistId = "artist"): OutboxTarget => ({ kind: "work", artistId, title: "" });
 const pageOf = (artworkId: string): OutboxTarget => ({ kind: "page", artworkId, workItemId: null, label: null });
 
@@ -66,10 +93,10 @@ describe("the outbox", () => {
   test("a picture is written to the outbox before it is sent, and leaves it only after the studio has it", async () => {
     const store = new MemoryOutboxStore(true);
     let releaseWrite = () => {};
-    const put = store.put;
-    store.put = (record) =>
+    const add = store.add;
+    store.add = (items) =>
       new Promise((resolve) => {
-        releaseWrite = () => void put(record).then(resolve);
+        releaseWrite = () => void add(items).then(resolve);
       });
     const { send, calls, take } = controlledSend();
     const queue = engine({ store, send });
@@ -303,6 +330,7 @@ describe("failures", () => {
 
     const failedId = queue.getSnapshot().items[1]?.id ?? "";
     queue.retry(failedId);
+    await vi.advanceTimersByTimeAsync(0);
     expect(calls.map((call) => call.request.file.name)).toEqual(["notes.txt"]);
     take("notes.txt").reject(refusal);
     await vi.advanceTimersByTimeAsync(0);
@@ -313,7 +341,7 @@ describe("failures", () => {
 
   test("a device without room still sends the picture, from memory, and says it is not kept", async () => {
     const store = new MemoryOutboxStore(true);
-    store.put = () => Promise.reject(new DOMException("no room", "QuotaExceededError"));
+    store.add = () => Promise.reject(new DOMException("no room", "QuotaExceededError"));
     const { send, calls } = controlledSend();
     const queue = engine({ store, send });
     await settle();
@@ -401,23 +429,12 @@ describe("answers", () => {
 describe("shared pictures", () => {
   test("wait until this device has an artist, then go as that artist's works", async () => {
     const store = new MemoryOutboxStore(true);
-    const shared: OutboxRecord = {
-      id: "share-1",
-      blob: file("from-gallery.jpg"),
-      name: "from-gallery.jpg",
-      type: "image/jpeg",
-      lastModified: 1,
-      target: { kind: "work", artistId: null, title: "" },
-      source: "share",
-      actingId: null,
-      createdAt: 1,
-      attempts: 0,
-      lastError: null,
-      failed: false,
-      createdId: null,
-      key: null,
-    };
-    await store.put(shared);
+    await store.add([
+      {
+        record: stored("share-1", "from-gallery.jpg", { kind: "work", artistId: null, title: "" }, 1, "share"),
+        bytes: file("from-gallery.jpg"),
+      },
+    ]);
     const { send, calls } = controlledSend();
     const queue = engine({ store, send });
     await settle();
@@ -499,5 +516,224 @@ describe("the list", () => {
     queue.setPaused(false);
     await settle();
     expect(calls).toHaveLength(1);
+  });
+});
+
+describe("never stranded", () => {
+  /** A store whose first writes wait until the test lets them through, one by one. */
+  function slowFirstWrites(store: MemoryOutboxStore, slow: (name: string) => boolean) {
+    const held: (() => void)[] = [];
+    const add = store.add;
+    store.add = (items) =>
+      items.some(({ record }) => slow(record.name))
+        ? new Promise((resolve) => {
+            held.push(() => void add(items).then(resolve));
+          })
+        : add(items);
+    return () => held.shift()?.();
+  }
+
+  test("a page pointed at its work while its first write is still going is written pointing there before the work's item leaves", async () => {
+    const store = new MemoryOutboxStore(true);
+    const release = slowFirstWrites(store, (name) => name === "page-2");
+    const { send, take } = controlledSend();
+    const queue = engine({ store, send });
+    await settle();
+    const [creator] = queue.enqueue([file("page-1")], newWork(), { source: "capture", actingId: null }).ids;
+    await settle();
+    queue.enqueue(
+      [file("page-2")],
+      { kind: "page", artworkId: null, workItemId: creator ?? "", label: null },
+      { source: "capture", actingId: null },
+    );
+    await settle();
+    take("page-1").resolve({ status: 201, detail: made("w1") });
+    await settle();
+    // The work's item waits for the page's write: until then, both are in the outbox as they were.
+    expect(store.records.has(creator ?? "")).toBe(true);
+
+    release();
+    await settle();
+    const left = [...store.records.values()];
+    expect(left.map((record) => [record.name, record.target])).toEqual([
+      ["page-2", { kind: "page", artworkId: "w1", workItemId: null, label: null }],
+    ]);
+  });
+
+  test("a failed write of the pointed pages does not matter: they go with the removal of the work's item, in one change", async () => {
+    const store = new MemoryOutboxStore(true);
+    const apply = store.apply;
+    const changes: { put: string[]; delete: string[] }[] = [];
+    let failNext = true;
+    store.apply = (change) => {
+      changes.push({ put: (change.put ?? []).map((record) => record.name), delete: [...(change.delete ?? [])] });
+      if (failNext && (change.put ?? []).some((record) => record.name === "page-2")) {
+        failNext = false;
+        return Promise.reject(new DOMException("lost", "UnknownError"));
+      }
+      return apply(change);
+    };
+    const { send, take } = controlledSend();
+    const queue = engine({ store, send });
+    await settle();
+    const [creator] = queue.enqueue([file("page-1")], newWork(), { source: "capture", actingId: null }).ids;
+    queue.enqueue(
+      [file("page-2")],
+      { kind: "page", artworkId: null, workItemId: creator ?? "", label: null },
+      { source: "capture", actingId: null },
+    );
+    await settle();
+    take("page-1").resolve({ status: 201, detail: made("w1") });
+    await settle();
+    expect(changes.at(-1)).toEqual({ put: ["page-2"], delete: [creator] });
+    expect([...store.records.values()].map((record) => record.target)).toEqual([
+      { kind: "page", artworkId: "w1", workItemId: null, label: null },
+    ]);
+  });
+
+  test("a name typed while the photo is still being written is written too", async () => {
+    const store = new MemoryOutboxStore(true);
+    const release = slowFirstWrites(store, () => true);
+    const queue = engine({ store, send: controlledSend().send, paused: true });
+    await settle();
+    const [id] = queue.enqueue([file("a.png")], newWork(), { source: "capture", actingId: null }).ids;
+    await settle();
+    queue.updateWork(id ?? "", { title: "Dragon" });
+    release();
+    await settle();
+    expect(store.records.get(id ?? "")?.target).toEqual({ kind: "work", artistId: "artist", title: "Dragon" });
+  });
+
+  test("a page whose first photo is gone from the outbox is shown as such, not left waiting; tried again it becomes a work of its own", async () => {
+    const store = new MemoryOutboxStore(true);
+    await store.add([
+      { record: stored("p2", "page-2", { kind: "page", artworkId: null, workItemId: "lost", label: null }, 2), bytes: file("page-2") },
+    ]);
+    const { send, calls } = controlledSend();
+    const queue = engine({ store, send });
+    queue.setShareArtist("device-artist");
+    await settle();
+    expect(statuses(queue)).toEqual(["page-2:failed"]);
+    expect(queue.getSnapshot().items[0]?.error).toEqual(new ApiError(0, "orphaned"));
+    expect(store.records.get("p2")?.failed).toBe(true);
+    expect(calls).toHaveLength(0);
+
+    queue.retry("p2");
+    await settle();
+    expect(calls[0]?.request.target).toEqual({ kind: "work", artistId: "device-artist" });
+  });
+});
+
+describe("the device's storage", () => {
+  test("an outbox that cannot be read leaves the list as it is: a failed read is not an empty one", async () => {
+    const store = new MemoryOutboxStore(true);
+    const queue = engine({ store, send: controlledSend().send, paused: true });
+    await settle();
+    queue.enqueue([file("a.png"), file("b.png")], newWork(), { source: "capture", actingId: null });
+    await settle();
+    store.list = () => Promise.reject(new DOMException("Connection to Indexed Database server lost", "UnknownError"));
+    await queue.refresh();
+    expect(statuses(queue)).toEqual(["a.png:queued", "b.png:queued"]);
+  });
+
+  test("a stored picture this device can no longer read fails on its own, with its own message; the studio is not thought away", async () => {
+    const store = new MemoryOutboxStore(true);
+    const unreadable = {
+      slice: () => ({ arrayBuffer: () => Promise.reject(new DOMException("gone", "NotReadableError")) }),
+    } as unknown as Blob;
+    await store.add([
+      { record: stored("broken", "broken.jpg", newWork(), 1), bytes: unreadable },
+      { record: stored("fine", "fine.jpg", newWork(), 2), bytes: file("fine.jpg") },
+    ]);
+    const { send, calls } = controlledSend();
+    const queue = engine({ store, send });
+    await settle();
+    expect(statuses(queue)).toEqual(["broken.jpg:failed", "fine.jpg:uploading"]);
+    expect(queue.getSnapshot().items[0]?.error).toEqual(new ApiError(0, "unreadable"));
+    expect(calls.map((call) => call.request.file.name)).toEqual(["fine.jpg"]);
+  });
+
+  test("a full device is told as full; another write failure only says the picture is not kept", async () => {
+    const store = new MemoryOutboxStore(true);
+    store.add = () => Promise.reject(new DOMException("broken", "UnknownError"));
+    const queue = engine({ store, send: controlledSend().send, paused: true });
+    await settle();
+    queue.enqueue([file("a.png")], newWork(), { source: "capture", actingId: null });
+    await settle();
+    expect(queue.getSnapshot().storage).toBe("durable");
+    expect(queue.getSnapshot().items[0]?.durable).toBe(false);
+  });
+});
+
+describe("the studio's own errors", () => {
+  test("a 500 is tried again, but after five it stops for a person; the pages behind it wait, other works go on", async () => {
+    vi.useFakeTimers();
+    const sent: string[] = [];
+    const queue = engine({
+      send: ({ file: picture }) => {
+        sent.push(picture.name);
+        return picture.name === "broken.png"
+          ? Promise.reject(new ApiError(500, "internal"))
+          : Promise.resolve({ status: 201, detail: made(`w-${picture.name}`) });
+      },
+      retryDelayMs: () => 1000,
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    queue.enqueue([file("broken.png")], newWork(), { source: "import", actingId: null });
+    await vi.advanceTimersByTimeAsync(0);
+    for (let round = 0; round < 6; round += 1) await vi.advanceTimersByTimeAsync(1000);
+    expect(sent.filter((name) => name === "broken.png")).toHaveLength(5);
+    expect(statuses(queue)).toEqual(["broken.png:failed"]);
+
+    queue.enqueue([file("other.png")], newWork(), { source: "import", actingId: null });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(statuses(queue)).toEqual(["broken.png:failed", "other.png:done"]);
+  });
+
+  test("a success whose answer did not come through is sent again (safe with skip), without pausing everything", async () => {
+    let answers = 0;
+    const queue = engine({
+      send: () => {
+        answers += 1;
+        return answers === 1 ? Promise.reject(new ApiError(200, "bad_answer")) : Promise.resolve({ status: 200, detail: made("w1") });
+      },
+      retryDelayMs: () => 0,
+    });
+    await settle();
+    queue.enqueue([file("a.png")], newWork(), { source: "capture", actingId: null });
+    await settle();
+    await settle();
+    expect(answers).toBe(2);
+    expect(queue.getSnapshot().items.map((item) => [item.status, item.existed])).toEqual([["done", true]]);
+  });
+});
+
+describe("two tabs", () => {
+  test("a tab that takes over sending reads what the other tab did first: a page it sent on is not taken for lost", async () => {
+    const store = new MemoryOutboxStore(true);
+    const { send, calls } = controlledSend();
+    const watching = engine({ store, send, paused: true });
+    await settle();
+    const [creator] = watching.enqueue([file("page-1")], newWork(), { source: "capture", actingId: null }).ids;
+    const [page] = watching.enqueue(
+      [file("page-2")],
+      { kind: "page", artworkId: null, workItemId: creator ?? "", label: null },
+      { source: "capture", actingId: null },
+    ).ids;
+    await settle();
+
+    // The other tab sent the first photo: the page now points at the work, the first photo is out.
+    const pageRecord = store.records.get(page ?? "");
+    if (!pageRecord) throw new Error("page not written");
+    await store.apply({
+      put: [{ ...pageRecord, target: { kind: "page", artworkId: "w1", workItemId: null, label: null } }],
+      delete: [creator ?? ""],
+    });
+
+    watching.setPaused(false);
+    await settle();
+    expect(calls.map((call) => [call.request.file.name, call.request.target])).toEqual([
+      ["page-2", { kind: "page", artworkId: "w1", label: null }],
+    ]);
   });
 });

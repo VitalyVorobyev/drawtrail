@@ -10,8 +10,8 @@ import {
   filesOfShare,
   receiveShare,
   sharedOutcome,
+  readStashedFiles,
   stashFilesLegacy,
-  takeStashedFiles,
 } from "./shareStash";
 
 const ORIGIN = "http://drawtrail.test";
@@ -46,7 +46,8 @@ test("a share goes into the outbox whole, in the order shared, as new works wait
   const records = await store.list();
   expect(records.map((record) => record.name)).toEqual(["IMG_0002.jpg", "рисунок №1 (дракон).heic", "scan.png"]);
   expect(records.map((record) => record.type)).toEqual(["image/jpeg", "image/heic", "image/png"]);
-  expect(await bytesOf(records[1]?.blob ?? new Blob())).toEqual([1, 0, 255, 7]);
+  expect(await bytesOf((await store.bytes(records[1]?.id ?? "")) ?? new Blob())).toEqual([1, 0, 255, 7]);
+  expect(records.map((record) => record.size)).toEqual([3, 4, 1]);
   expect(records.every((record) => record.source === "share" && record.actingId === null)).toBe(true);
   expect(records.map((record) => record.target)).toEqual(Array(3).fill({ kind: "work", artistId: null, title: "" }));
 });
@@ -84,7 +85,7 @@ test("a share that cannot be read or kept still opens the app, which is told it 
   expect(await receiveShare(notAForm, open)).toBe("/?shared=failed");
 
   const full = new MemoryOutboxStore(true);
-  full.put = () => Promise.reject(new DOMException("no room", "QuotaExceededError"));
+  full.add = () => Promise.reject(new DOMException("no room", "QuotaExceededError"));
   expect(await receiveShare(shareRequest([picture("a.jpg", [1])]), () => Promise.resolve(full))).toBe("/?shared=failed");
 
   // No IndexedDB in the worker: a store in memory would be gone when the worker stops.
@@ -94,16 +95,31 @@ test("a share that cannot be read or kept still opens the app, which is told it 
   expect(store.records.size).toBe(0);
 });
 
-test("what an older version left in Cache Storage comes out once, bytes and names intact", async () => {
+test("a share is written in one go: a failure half-way keeps none of it", async () => {
+  const store = new MemoryOutboxStore(true);
+  const add = store.add;
+  let calls = 0;
+  store.add = (items) => {
+    calls += 1;
+    return items.length === 2 ? Promise.reject(new DOMException("no room", "QuotaExceededError")) : add(items);
+  };
+  expect(await receiveShare(shareRequest([picture("a.jpg", [1]), picture("b.jpg", [2])]), () => Promise.resolve(store))).toBe(
+    "/?shared=failed",
+  );
+  expect(calls).toBe(1);
+  expect(store.records.size).toBe(0);
+});
+
+test("what an older version left in Cache Storage is read, bytes and names intact, and left there", async () => {
   const cache = new FakeCache();
   await stashFilesLegacy(cache, [picture("a b%20c.jpg", [5, 6], "image/jpeg", 1_650_000_000_123), picture("no-type", [1], "")], "batch");
-  const [first, second] = await takeStashedFiles(cache);
+  const [first, second] = await readStashedFiles(cache);
   expect(first?.name).toBe("a b%20c.jpg");
   expect(first?.lastModified).toBe(1_650_000_000_123);
   expect(await bytesOf(first as File)).toEqual([5, 6]);
   expect(second?.type).toBe("application/octet-stream");
-  expect(cache.entries.size).toBe(0);
-  expect(await takeStashedFiles(cache)).toEqual([]);
+  // Taken out only once they are safe in the outbox (sharedFiles.ts).
+  expect(cache.entries.size).toBe(2);
 });
 
 test("a failure while reading the old stash leaves it as it was", async () => {
@@ -115,7 +131,7 @@ test("a failure while reading the old stash leaves it as it was", async () => {
     calls += 1;
     return calls === 2 ? Promise.reject(new Error("read failed")) : match(request);
   };
-  await expect(takeStashedFiles(cache)).rejects.toThrow("read failed");
+  await expect(readStashedFiles(cache)).rejects.toThrow("read failed");
   expect(cache.entries.size).toBe(2);
 });
 
