@@ -10,7 +10,7 @@ use sqlx::{
 use uuid::Uuid;
 
 /// Version of the library schema, stored in the `library` row.
-pub const SCHEMA_VERSION: i64 = 3;
+pub const SCHEMA_VERSION: i64 = 4;
 
 const DEFAULT_LIBRARY_NAME: &str = "DrawTrail";
 const DEFAULT_PROFILE_NAME: &str = "Family";
@@ -124,11 +124,58 @@ pub const CONTENT_TABLES: [&str; 10] = [
     "artwork_tag",
 ];
 
+/// Profile columns that never leave the library: not in an export, not in a replica's snapshot.
+pub const SECRET_PROFILE_COLUMNS: [&str; 1] = ["pin_hash"];
+
+/// Empties the secret columns of every profile on `connection`, overwriting the old bytes
+/// in the file instead of leaving them in free space.
+async fn clear_secrets(connection: &mut SqliteConnection, schema: &str) -> Result<(), sqlx::Error> {
+    sqlx::raw_sql("PRAGMA secure_delete = ON")
+        .execute(&mut *connection)
+        .await?;
+    for column in SECRET_PROFILE_COLUMNS {
+        // Names from the constant above, never from a request.
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "UPDATE {schema}.profile SET \"{column}\" = NULL WHERE \"{column}\" IS NOT NULL"
+        )))
+        .execute(&mut *connection)
+        .await?;
+    }
+    Ok(())
+}
+
+/// Takes the secrets out of a snapshot file made for a replica (`VACUUM INTO`): the copy only,
+/// never the live database.
+pub async fn clear_snapshot_secrets(path: &Path) -> Result<(), sqlx::Error> {
+    let options = SqliteConnectOptions::new()
+        .filename(path)
+        .journal_mode(SqliteJournalMode::Delete)
+        .synchronous(SqliteSynchronous::Full);
+    let mut connection = sqlx::ConnectOptions::connect(&options).await?;
+    let result = clear_secrets(&mut connection, "main").await;
+    sqlx::Connection::close(connection).await?;
+    result
+}
+
 /// The current time in the form every timestamp column uses.
 pub async fn now(pool: &SqlitePool) -> Result<String, sqlx::Error> {
     sqlx::query_scalar("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now')")
         .fetch_one(pool)
         .await
+}
+
+/// An opaque value that changes whenever a row of `library` or of a content table is inserted,
+/// updated or deleted (migration 0004: triggers bump a counter in the writing transaction).
+///
+/// Cheaper signals were considered and rejected: `PRAGMA data_version` is per connection and
+/// starts again with every process; counts and largest row IDs miss updates and a delete
+/// followed by an insert; `updated_at` columns miss deletes and the tables that have none.
+pub async fn revision(pool: &SqlitePool) -> Result<String, sqlx::Error> {
+    let (epoch, counter): (String, i64) =
+        sqlx::query_as("SELECT epoch, counter FROM library_revision WHERE id = 1")
+            .fetch_one(pool)
+            .await?;
+    Ok(format!("{SCHEMA_VERSION}.{epoch}.{counter}"))
 }
 
 /// Opens an existing database for reading only: nothing is created, migrated or written.
@@ -324,6 +371,9 @@ async fn replace_rows(
         .execute(&mut *connection)
         .await?;
     }
+    // PIN hashes never live on a replica, even when an older primary still sends them, and
+    // those taken before this rule are gone after the next pull.
+    clear_secrets(connection, "main").await?;
     sqlx::raw_sql("COMMIT").execute(&mut *connection).await?;
     sqlx::raw_sql("DETACH DATABASE incoming")
         .execute(&mut *connection)
@@ -341,7 +391,8 @@ mod tests {
         let pool = open(&dir.path().join("test.sqlite")).await.unwrap();
         let mut in_schema: Vec<String> = sqlx::query_scalar(
             "SELECT name FROM sqlite_master WHERE type = 'table' \
-             AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_sqlx_%' AND name <> 'library'",
+             AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_sqlx_%' \
+             AND name NOT IN ('library', 'library_revision')",
         )
         .fetch_all(&pool)
         .await

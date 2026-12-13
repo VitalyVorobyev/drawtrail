@@ -242,28 +242,79 @@ impl Derivatives {
     pub async fn forget(&self, sha256: &str) {
         let _ = tokio::fs::remove_dir_all(self.media.derived_dir(sha256)).await;
     }
+}
 
-    /// Pixel size of the original after applying its stored orientation.
-    pub async fn dimensions(
-        &self,
-        sha256: &str,
-        mime: &str,
-    ) -> Result<(u32, u32), DerivativeError> {
-        let _permit = self.permits.acquire().await.expect("semaphore is open");
-        let media = Arc::clone(&self.media);
-        let (sha256, mime) = (sha256.to_owned(), mime.to_owned());
-        run_blocking(move || {
-            let source = Source::open(&media, &sha256, &mime)?;
-            let mut decoder = decoder(source.path())?;
-            let (width, height) = decoder.dimensions();
-            Ok(if swaps_axes(decoder.orientation()?) {
-                (height, width)
-            } else {
-                (width, height)
-            })
-        })
-        .await
+/// Pixel size of an image file as displayed, that is after applying its stored orientation.
+///
+/// Only headers are read, never pixels, so this takes no decode slot: an upload does not wait
+/// behind the derivatives being made. A HEIC is measured by `sips -g` (no conversion) and its
+/// orientation read from the file's own `irot` transform; see [`heic_dimensions`].
+pub async fn dimensions(path: &Path, mime: &str) -> Result<(u32, u32), DerivativeError> {
+    if mime == MIME_HEIC {
+        return heic_dimensions(path).await;
     }
+    let path = path.to_path_buf();
+    run_blocking(move || {
+        let mut decoder = decoder(&path)?;
+        let (width, height) = decoder.dimensions();
+        Ok(oriented(
+            (width, height),
+            swaps_axes(decoder.orientation()?),
+        ))
+    })
+    .await
+}
+
+const fn oriented((width, height): (u32, u32), swap: bool) -> (u32, u32) {
+    if swap {
+        (height, width)
+    } else {
+        (width, height)
+    }
+}
+
+/// `sips -g pixelWidth -g pixelHeight` reports the stored pixels, not turned (checked against
+/// a HEIC whose `irot` says a quarter turn: sips answers 80×40 where the picture shows 40×80,
+/// and its JPEG conversion keeps 80×40 pixels with the turn as EXIF orientation). So the turn
+/// is read from the file's `irot` box, the transform HEIF makes mandatory and the one macOS
+/// applies, and a quarter or three-quarter turn swaps the axes, as for any other image.
+#[cfg(target_os = "macos")]
+async fn heic_dimensions(path: &Path) -> Result<(u32, u32), DerivativeError> {
+    let output = tokio::process::Command::new("/usr/bin/sips")
+        .args(["-g", "pixelWidth", "-g", "pixelHeight"])
+        .arg(path)
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .output()
+        .await?;
+    if !output.status.success() {
+        return Err(DerivativeError::Undecodable);
+    }
+    let size = parse_sips_size(&String::from_utf8_lossy(&output.stdout))
+        .ok_or(DerivativeError::Undecodable)?;
+    let path = path.to_path_buf();
+    let swap = run_blocking(move || Ok(crate::heif::quarter_turned(&path)?)).await?;
+    Ok(oriented(size, swap))
+}
+
+#[cfg(not(target_os = "macos"))]
+async fn heic_dimensions(_path: &Path) -> Result<(u32, u32), DerivativeError> {
+    Err(DerivativeError::HeicUnsupported)
+}
+
+/// Width and height from the output of `sips -g pixelWidth -g pixelHeight`: the file's path on
+/// the first line, then `  pixelWidth: 4032` and `  pixelHeight: 3024`.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn parse_sips_size(output: &str) -> Option<(u32, u32)> {
+    let value = |key: &str| {
+        output.lines().skip(1).find_map(|line| {
+            let (name, value) = line.trim().split_once(':')?;
+            (name == key).then(|| value.trim().parse::<u32>().ok())?
+        })
+    };
+    let size = (value("pixelWidth")?, value("pixelHeight")?);
+    (size.0 > 0 && size.1 > 0).then_some(size)
 }
 
 async fn run_blocking<T: Send + 'static>(

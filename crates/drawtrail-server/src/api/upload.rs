@@ -21,7 +21,7 @@ use super::{
 use crate::{
     db,
     error::{ApiError, ErrorBody},
-    import::{self, AttachmentRole, NewArtwork, Origin, Upload},
+    import::{self, AttachmentRole, Imported, NewArtwork, OnDuplicate, Origin, Upload},
     media::{MIME_OCTET_STREAM, StagedFile, sniff_audio_mime, sniff_image_mime, sniff_video_mime},
     state::AppState,
 };
@@ -37,6 +37,11 @@ pub struct ArtworkUpload {
     artist_id: String,
     /// Defaults to `paper`.
     origin: Option<Origin>,
+    /// `skip`: when this artist already has a work outside the trash with exactly these bytes
+    /// as a page image, nothing is created and that work is answered with `200` (the oldest,
+    /// if there are several). Makes an upload safe to retry. Absent or `keep`: a new work
+    /// regardless.
+    on_duplicate: Option<OnDuplicate>,
     /// One image file.
     #[schema(value_type = String, format = Binary)]
     file: Vec<u8>,
@@ -149,8 +154,9 @@ impl Form {
     request_body(content = ArtworkUpload, content_type = "multipart/form-data"),
     params(("X-Drawtrail-Profile" = Option<String>, Header, description = "Acting profile ID; defaults to the first profile")),
     responses(
+        (status = 200, description = "With `on_duplicate=skip`: the artist's existing work with these bytes. Nothing was created", body = ArtworkDetail),
         (status = 201, description = "The new artwork. `duplicate_of` names works that already use the same bytes", body = ArtworkDetail),
-        (status = 400, body = ErrorBody),
+        (status = 400, description = "`invalid_request` with the `field` at fault (`artist_id`, `origin`, `on_duplicate`, `file`), or `unknown_profile`", body = ErrorBody),
         (status = 413, body = ErrorBody),
         (status = 415, body = ErrorBody),
         (status = 500, body = ErrorBody)
@@ -161,7 +167,7 @@ pub async fn create_artwork(
     ActingProfile(acting_profile): ActingProfile,
     multipart: Result<Multipart, MultipartRejection>,
 ) -> Result<(StatusCode, Json<ArtworkDetail>), ApiError> {
-    let form = Form::read(&state, multipart, &["artist_id", "origin"]).await?;
+    let form = Form::read(&state, multipart, &["artist_id", "origin", "on_duplicate"]).await?;
     let artist_id = form
         .text("artist_id")
         .and_then(parse_id)
@@ -170,16 +176,27 @@ pub async fn create_artwork(
         None | Some("") => Origin::Paper,
         Some(text) => Origin::parse(text).ok_or(ApiError::invalid("origin"))?,
     };
+    let on_duplicate = match form.text("on_duplicate") {
+        None => OnDuplicate::Keep,
+        Some(text) => OnDuplicate::parse(text).ok_or(ApiError::invalid("on_duplicate"))?,
+    };
     let mime_type = sniff_image_mime(&form.staged.head).ok_or_else(unsupported)?;
     if !db::profile_exists(&state.db, &artist_id).await? {
         return Err(ApiError::unknown_profile("artist_id"));
     }
 
     let upload = form.into_upload(acting_profile.clone(), mime_type);
-    let artwork_id =
-        import::create_artwork(&state, upload, NewArtwork { artist_id, origin }).await?;
+    let new = NewArtwork {
+        artist_id,
+        origin,
+        on_duplicate,
+    };
+    let (status, artwork_id) = match import::create_artwork(&state, upload, new).await? {
+        Imported::Created(id) => (StatusCode::CREATED, id),
+        Imported::Existing(id) => (StatusCode::OK, id),
+    };
     let artwork = load_artwork(&state, &artwork_id, &acting_profile).await?;
-    Ok((StatusCode::CREATED, Json(artwork)))
+    Ok((status, Json(artwork)))
 }
 
 #[utoipa::path(

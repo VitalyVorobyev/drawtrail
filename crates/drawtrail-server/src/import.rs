@@ -1,6 +1,7 @@
 //! The import path: the one place where irreplaceable data enters (see SYSTEM_DESIGN).
 //!
-//! 1. The upload is already staged, hashed and fsynced ([`crate::media::StagedFile`]).
+//! 1. The upload is already staged, hashed and fsynced ([`crate::media::StagedFile`]). An image
+//!    is measured there, before any lock is taken.
 //! 2. It is committed to `originals/`.
 //! 3. One transaction creates the asset row and whatever owns it: a new artwork with its first
 //!    page, a further page of an existing artwork, or nothing more for an attachment.
@@ -10,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::SqliteConnection;
 use utoipa::ToSchema;
 
-use crate::{db, error::ApiError, media::StagedFile, state::AppState};
+use crate::{db, derivatives, error::ApiError, media::StagedFile, state::AppState};
 
 /// How a work came to be.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -62,6 +63,28 @@ pub struct Upload {
 pub struct NewArtwork {
     pub artist_id: String,
     pub origin: Origin,
+    pub on_duplicate: OnDuplicate,
+}
+
+/// What an upload of bytes the artist already has in a work does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum OnDuplicate {
+    /// A new work all the same (equal bytes do not mean the same work).
+    #[default]
+    Keep,
+    /// No new work: the existing one is answered. For uploads that are retried.
+    Skip,
+}
+
+impl OnDuplicate {
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "keep" => Some(Self::Keep),
+            "skip" => Some(Self::Skip),
+            _ => None,
+        }
+    }
 }
 
 /// Roles of files attached to an artwork as a whole. None of them is a page image.
@@ -157,30 +180,51 @@ async fn store(state: &AppState, upload: Upload) -> Result<Stored, ApiError> {
     })
 }
 
-/// An image that cannot be measured is still kept; the grid just lacks its size.
-async fn measure(state: &AppState, stored: &Stored) -> Option<(u32, u32)> {
-    state
-        .derivatives
-        .dimensions(&stored.sha256, stored.meta.mime_type)
+/// An image that cannot be measured is still kept; the grid just lacks its size. Measured in
+/// staging, before the store lock is taken: a HEIC asks an external tool, and nothing should
+/// wait on that.
+async fn measure(upload: &Upload) -> Option<(u32, u32)> {
+    derivatives::dimensions(upload.staged.path(), upload.mime_type)
         .await
         .ok()
 }
 
-/// Creates a one-page artwork from a staged image. Returns the artwork ID.
+/// What [`create_artwork`] did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Imported {
+    /// A new artwork with this ID.
+    Created(String),
+    /// Nothing: with [`OnDuplicate::Skip`], this artwork already has the bytes.
+    Existing(String),
+}
+
+/// Creates a one-page artwork from a staged image, or, with [`OnDuplicate::Skip`], finds the
+/// work that already holds these bytes.
 pub async fn create_artwork(
     state: &AppState,
     upload: Upload,
     new: NewArtwork,
-) -> Result<String, ApiError> {
+) -> Result<Imported, ApiError> {
+    let dimensions = measure(&upload).await;
     // Held until the row exists, so the file cannot be removed as unreferenced in between.
     let _importing = state.store_lock.read().await;
+    // When the bytes are already in a work, the store has them and this is a no-op that only
+    // removes the staged copy.
     let stored = store(state, upload).await?;
-    let dimensions = measure(state, &stored).await;
 
+    // `IMMEDIATE` takes the write lock before the look-up: a second upload of the same bytes
+    // waits here until this one has committed, then finds its work. Two retries racing each
+    // other therefore make one artwork.
+    let mut tx = state.db.begin_with("BEGIN IMMEDIATE").await?;
+    if new.on_duplicate == OnDuplicate::Skip
+        && let Some(existing) = live_work_with(&mut tx, &stored.sha256, &new.artist_id).await?
+    {
+        tx.rollback().await?;
+        return Ok(Imported::Existing(existing));
+    }
     let artwork_id = db::new_id();
     let page_id = db::new_id();
     let acting = &stored.meta.acting_profile;
-    let mut tx = state.db.begin().await?;
     sqlx::query("INSERT INTO artwork (id, artist_id, origin, created_by) VALUES (?1, ?2, ?3, ?4)")
         .bind(&artwork_id)
         .bind(&new.artist_id)
@@ -218,7 +262,27 @@ pub async fn create_artwork(
     state
         .derivatives
         .queue(stored.sha256, stored.meta.mime_type.to_owned());
-    Ok(artwork_id)
+    Ok(Imported::Created(artwork_id))
+}
+
+/// The oldest work outside the trash by `artist_id` that has these bytes as a page image.
+async fn live_work_with(
+    tx: &mut SqliteConnection,
+    sha256: &str,
+    artist_id: &str,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT a.id FROM artwork a \
+         JOIN page p ON p.artwork_id = a.id \
+         JOIN media_asset m ON m.page_id = p.id \
+         WHERE m.sha256 = ?1 AND m.role IN ('original', 'render') \
+           AND a.artist_id = ?2 AND a.trashed_at IS NULL \
+         ORDER BY a.created_at, a.id LIMIT 1",
+    )
+    .bind(sha256)
+    .bind(artist_id)
+    .fetch_optional(tx)
+    .await
 }
 
 /// Adds a page with a staged image to the end of an existing artwork. Returns the page ID.
@@ -228,9 +292,9 @@ pub async fn add_page(
     artwork_id: &str,
     label: Option<&str>,
 ) -> Result<String, ApiError> {
+    let dimensions = measure(&upload).await;
     let _importing = state.store_lock.read().await;
     let stored = store(state, upload).await?;
-    let dimensions = measure(state, &stored).await;
 
     let page_id = db::new_id();
     let acting = &stored.meta.acting_profile;

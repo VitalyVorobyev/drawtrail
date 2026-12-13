@@ -5,7 +5,7 @@ mod common;
 
 use axum::{
     body::Body,
-    http::{Request, StatusCode, header},
+    http::{Method, Request, StatusCode, header},
 };
 use common::*;
 use drawtrail_server::AppState;
@@ -505,6 +505,42 @@ async fn heic_is_converted_for_derivatives_and_kept_as_uploaded() {
     assert_eq!(files_under(&library.path().join("staging")).len(), 0);
 }
 
+/// A HEIC whose stored pixels are turned (as a phone held upright writes them) reports its size
+/// as displayed, and its derivatives are upright too.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn heic_orientation_is_applied_to_dimensions_and_derivatives() {
+    let dir = TempDir::new().unwrap();
+    let jpeg_path = dir.path().join("fixture.jpg");
+    let heic_path = dir.path().join("fixture.heic");
+    // 80 by 40 stored pixels, "rotate 90 degrees to display".
+    std::fs::write(&jpeg_path, jpeg_rotated(80, 40)).unwrap();
+    let converted = std::process::Command::new("/usr/bin/sips")
+        .args(["-s", "format", "heic"])
+        .arg(&jpeg_path)
+        .arg("--out")
+        .arg(&heic_path)
+        .output()
+        .unwrap();
+    assert!(converted.status.success());
+    let source = std::fs::read(&heic_path).unwrap();
+    let hash = sha256_hex(&source);
+
+    let library = TempDir::new().unwrap();
+    let state = open(&library).await;
+    let created = upload(&state, &source).await;
+    let asset = &created["pages"][0]["assets"][0];
+    assert_eq!(asset["mime_type"], "image/heic");
+    assert_eq!(
+        (asset["width"].as_u64(), asset["height"].as_u64()),
+        (Some(40), Some(80))
+    );
+    let thumb = get(&state, &format!("/api/media/{hash}/thumb")).await;
+    assert_eq!(decoded_size(&thumb.body), (40, 80));
+    state.derivatives.idle().await;
+    assert_eq!(files_under(&library.path().join("staging")).len(), 0);
+}
+
 /// Elsewhere there is no HEIC decoder: the file is kept and derivatives report a clear code.
 #[cfg(not(target_os = "macos"))]
 #[tokio::test]
@@ -749,6 +785,7 @@ fn openapi_document_describes_every_route() {
             "/api/profiles/{id}/verify-pin",
             "/api/sync/originals",
             "/api/sync/pull",
+            "/api/sync/revision",
             "/api/sync/snapshot",
             "/api/sync/status",
             "/api/tags",
@@ -761,4 +798,259 @@ fn openapi_document_describes_every_route() {
     );
     assert!(document["paths"]["/api/artworks"]["post"].is_object());
     assert!(document["components"]["schemas"]["ArtworkDetail"].is_object());
+}
+
+/// An upload as the queue on a phone sends it: safe to send again.
+async fn upload_skipping(state: &AppState, artist: &str, bytes: &[u8]) -> Reply {
+    let fields = [("artist_id", artist), ("on_duplicate", "skip")];
+    send(
+        state,
+        upload_request(multipart(&fields, Some(("retry.png", bytes)))),
+    )
+    .await
+}
+
+fn wall_ids(wall: &Value) -> Vec<String> {
+    wall["items"].as_array().unwrap().iter().map(id).collect()
+}
+
+#[tokio::test]
+async fn a_retried_upload_with_skip_answers_the_existing_work() {
+    let dir = TempDir::new().unwrap();
+    let state = open(&dir).await;
+    let artist = default_profile(&state).await;
+    let source = png(36, 24);
+
+    let first = upload_skipping(&state, &artist, &source)
+        .await
+        .expect(StatusCode::CREATED);
+    let again = upload_skipping(&state, &artist, &source).await;
+    // The same work, in the shape a new one has, and nothing created.
+    let again = again.expect(StatusCode::OK);
+    assert_eq!(again["id"], first["id"]);
+    assert_eq!(
+        again,
+        get(&state, &format!("/api/artworks/{}", id(&first)))
+            .await
+            .json()
+    );
+    assert_eq!(
+        wall_ids(&get(&state, "/api/artworks").await.json()),
+        [id(&first)]
+    );
+    assert_eq!(files_under(&dir.path().join("originals")).len(), 1);
+    assert_eq!(files_under(&dir.path().join("staging")).len(), 0);
+
+    // Without the field, or with `keep`, equal bytes still make a new work, as before.
+    let kept = upload_as(&state, &artist, "a.png", &source)
+        .await
+        .expect(StatusCode::CREATED);
+    assert_ne!(kept["id"], first["id"]);
+    let fields = [("artist_id", artist.as_str()), ("on_duplicate", "keep")];
+    let explicit = send(
+        &state,
+        upload_request(multipart(&fields, Some(("b.png", &source)))),
+    )
+    .await
+    .expect(StatusCode::CREATED);
+    assert_ne!(explicit["id"], first["id"]);
+    // With several, the oldest answers.
+    let oldest = upload_skipping(&state, &artist, &source)
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(oldest["id"], first["id"]);
+
+    // Any other value is refused before anything is stored.
+    for value in ["", "SKIP", "replace"] {
+        let fields = [("artist_id", artist.as_str()), ("on_duplicate", value)];
+        let reply = send(
+            &state,
+            upload_request(multipart(&fields, Some(("c.png", &png(5, 5))))),
+        )
+        .await;
+        assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{value:?}");
+        assert_eq!(
+            reply.json(),
+            json!({ "code": "invalid_request", "field": "on_duplicate" })
+        );
+    }
+    assert_eq!(
+        get(&state, "/api/artworks").await.json()["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+    assert_eq!(files_under(&dir.path().join("originals")).len(), 1);
+    assert_eq!(files_under(&dir.path().join("staging")).len(), 0);
+}
+
+#[tokio::test]
+async fn skip_ignores_works_in_the_trash_and_of_other_artists() {
+    let dir = TempDir::new().unwrap();
+    let state = open(&dir).await;
+    let artist = default_profile(&state).await;
+    let other = add_profile(&state, "Generated Sibling", "child").await;
+    let source = png(44, 22);
+
+    let first = upload_skipping(&state, &artist, &source)
+        .await
+        .expect(StatusCode::CREATED);
+    call(
+        &state,
+        Method::DELETE,
+        &format!("/api/artworks/{}", id(&first)),
+        None,
+        None,
+    )
+    .await
+    .expect(StatusCode::OK);
+    // A copy in the trash does not count: the work is made again.
+    let second = upload_skipping(&state, &artist, &source)
+        .await
+        .expect(StatusCode::CREATED);
+    assert_ne!(second["id"], first["id"]);
+
+    // Equal bytes by another artist are another work.
+    let theirs = upload_skipping(&state, &other, &source)
+        .await
+        .expect(StatusCode::CREATED);
+    assert_eq!(theirs["artist_id"], other.as_str());
+    assert_ne!(theirs["id"], second["id"]);
+    let again = upload_skipping(&state, &other, &source)
+        .await
+        .expect(StatusCode::OK);
+    assert_eq!(again["id"], theirs["id"]);
+    assert_eq!(files_under(&dir.path().join("originals")).len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_uploads_of_the_same_bytes_with_skip_make_one_work() {
+    let dir = TempDir::new().unwrap();
+    let state = open(&dir).await;
+    let artist = default_profile(&state).await;
+    let source = png(300, 200);
+
+    let tasks: Vec<_> = (0..8)
+        .map(|_| {
+            let (state, artist, source) = (state.clone(), artist.clone(), source.clone());
+            tokio::spawn(async move { upload_skipping(&state, &artist, &source).await })
+        })
+        .collect();
+    let mut created = 0;
+    let mut ids = std::collections::BTreeSet::new();
+    for task in tasks {
+        let reply = task.await.unwrap();
+        match reply.status {
+            StatusCode::CREATED => created += 1,
+            StatusCode::OK => {}
+            other => panic!("{other}: {:?}", reply.json()),
+        }
+        ids.insert(id(&reply.json()));
+    }
+    assert_eq!(created, 1);
+    assert_eq!(ids.len(), 1);
+    assert_eq!(
+        wall_ids(&get(&state, "/api/artworks").await.json()),
+        ids.into_iter().collect::<Vec<_>>()
+    );
+    state.derivatives.idle().await;
+    assert_eq!(files_under(&dir.path().join("staging")).len(), 0);
+}
+
+/// A request to add a profile with the given headers.
+async fn add_profile_with(state: &AppState, headers: &[(&str, &str)]) -> Reply {
+    let mut request =
+        Request::post("/api/profiles").header(header::CONTENT_TYPE, "application/json");
+    for (name, value) in headers {
+        request = request.header(*name, *value);
+    }
+    let body = json!({ "display_name": "Generated", "kind": "child" }).to_string();
+    send(state, request.body(Body::from(body)).unwrap()).await
+}
+
+#[tokio::test]
+async fn writes_from_a_page_of_another_site_are_refused() {
+    let dir = TempDir::new().unwrap();
+    let state = open(&dir).await;
+    let host = "studio.example.ts.net";
+
+    // The app itself, through Tailscale Serve: same origin.
+    for headers in [
+        vec![("host", host), ("origin", "https://studio.example.ts.net")],
+        vec![
+            ("host", "studio.example.ts.net:443"),
+            ("origin", "https://studio.example.ts.net"),
+        ],
+        vec![
+            ("host", "127.0.0.1:4780"),
+            ("x-forwarded-host", host),
+            ("origin", "https://Studio.Example.ts.net"),
+        ],
+        // The dev server's proxy (apps/web/vite.config.ts).
+        vec![
+            ("host", "127.0.0.1:4780"),
+            ("x-forwarded-host", "localhost:5173"),
+            ("origin", "http://localhost:5173"),
+        ],
+        // curl, the Shortcut, a replica: no Origin at all.
+        vec![("host", host)],
+        vec![],
+    ] {
+        add_profile_with(&state, &headers)
+            .await
+            .expect(StatusCode::CREATED);
+    }
+
+    for headers in [
+        vec![("host", host), ("origin", "https://elsewhere.example")],
+        vec![
+            ("host", host),
+            ("origin", "http://studio.example.ts.net:8080"),
+        ],
+        vec![("host", host), ("origin", "null")],
+        vec![("origin", "https://studio.example.ts.net")],
+        vec![
+            ("host", "127.0.0.1:4780"),
+            ("x-forwarded-host", "localhost:5173"),
+            ("origin", "http://localhost:5174"),
+        ],
+    ] {
+        let reply = add_profile_with(&state, &headers).await;
+        assert_eq!(reply.status, StatusCode::FORBIDDEN, "{headers:?}");
+        assert_eq!(reply.json(), json!({ "code": "foreign_origin" }));
+    }
+    assert_eq!(
+        get(&state, "/api/profiles")
+            .await
+            .json()
+            .as_array()
+            .unwrap()
+            .len(),
+        7
+    );
+
+    // An upload from elsewhere is refused before a byte of it is stored.
+    let artist = default_profile(&state).await;
+    let mut request = upload_request(multipart(
+        &[("artist_id", &artist)],
+        Some(("a.png", &png(9, 9))),
+    ));
+    request.headers_mut().insert("host", host.parse().unwrap());
+    request
+        .headers_mut()
+        .insert("origin", "https://elsewhere.example".parse().unwrap());
+    send(&state, request)
+        .await
+        .expect_error(StatusCode::FORBIDDEN, "foreign_origin");
+    assert_eq!(files_under(&dir.path().join("staging")).len(), 0);
+    assert_eq!(files_under(&dir.path().join("originals")).len(), 0);
+
+    // Reading is never refused.
+    let read = Request::get("/api/profiles")
+        .header("host", host)
+        .header("origin", "https://elsewhere.example")
+        .body(Body::empty())
+        .unwrap();
+    send(&state, read).await.expect(StatusCode::OK);
 }

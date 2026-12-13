@@ -175,6 +175,16 @@
           "required": true
         },
         "responses": {
+          "200": {
+            "description": "With `on_duplicate=skip`: the artist's existing work with these bytes. Nothing was created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtworkDetail"
+                }
+              }
+            }
+          },
           "201": {
             "description": "The new artwork. `duplicate_of` names works that already use the same bytes",
             "content": {
@@ -186,6 +196,7 @@
             }
           },
           "400": {
+            "description": "`invalid_request` with the `field` at fault (`artist_id`, `origin`, `on_duplicate`, `file`), or `unknown_profile`",
             "content": {
               "application/json": {
                 "schema": {
@@ -2683,6 +2694,35 @@
         }
       }
     },
+    "/api/sync/revision": {
+      "get": {
+        "tags": [
+          "sync"
+        ],
+        "operationId": "get_revision",
+        "responses": {
+          "200": {
+            "description": "The library's current revision. Cheap: a replica asks this before it downloads a snapshot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncRevision"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/sync/snapshot": {
       "get": {
         "tags": [
@@ -2691,7 +2731,7 @@
         "operationId": "get_snapshot",
         "responses": {
           "200": {
-            "description": "A consistent copy of the database as one SQLite file, taken at the moment of the request. Includes PIN hashes: it is for a replica, not for export",
+            "description": "A consistent copy of the database as one SQLite file, taken at the moment of the request. PIN hashes are emptied in the copy",
             "content": {
               "application/vnd.sqlite3": {
                 "schema": {
@@ -3598,6 +3638,17 @@
             "format": "binary",
             "description": "One image file."
           },
+          "on_duplicate": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OnDuplicate",
+                "description": "`skip`: when this artist already has a work outside the trash with exactly these bytes\nas a page image, nothing is created and that work is answered with `200` (the oldest,\nif there are several). Makes an upload safe to retry. Absent or `keep`: a new work\nregardless."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "origin": {
             "oneOf": [
               {
@@ -4121,6 +4172,14 @@
           }
         }
       },
+      "OnDuplicate": {
+        "type": "string",
+        "description": "What an upload of bytes the artist already has in a work does.",
+        "enum": [
+          "keep",
+          "skip"
+        ]
+      },
       "Origin": {
         "type": "string",
         "description": "How a work came to be.",
@@ -4570,6 +4629,19 @@
           "snapshot",
           "applying"
         ]
+      },
+      "SyncRevision": {
+        "type": "object",
+        "description": "Where the library stands, for a replica to tell whether anything changed.",
+        "required": [
+          "revision"
+        ],
+        "properties": {
+          "revision": {
+            "type": "string",
+            "description": "Opaque. Equal values mean equal rows; any change to the library gives a new value."
+          }
+        }
       },
       "SyncStatus": {
         "type": "object",

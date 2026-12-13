@@ -92,6 +92,16 @@ async fn pull(replica: &AppState) -> Value {
     .expect(StatusCode::OK)
 }
 
+/// The rows as a replica holds them: PIN hashes never leave the primary.
+fn without_pin_hashes(
+    mut tables: std::collections::BTreeMap<String, Vec<drawtrail_server::dump::Row>>,
+) -> std::collections::BTreeMap<String, Vec<drawtrail_server::dump::Row>> {
+    for row in tables.get_mut("profile").into_iter().flatten() {
+        row.insert("pin_hash".to_owned(), Value::Null);
+    }
+    tables
+}
+
 fn staging_is_empty(dir: &Path) -> bool {
     std::fs::read_dir(dir.join("staging")).unwrap().count() == 0
 }
@@ -126,10 +136,10 @@ async fn an_empty_replica_becomes_an_equal_copy_and_then_follows_the_primary() {
     assert_eq!(status["originals_present"], files.len());
     assert_eq!(downloads.load(Ordering::SeqCst), files.len());
 
-    // Rows (the library's identity and PIN hashes included) and bytes are the primary's.
+    // Rows (the library's identity included, PIN hashes not) and bytes are the primary's.
     assert_eq!(
         table_rows(replica_dir.path()).await,
-        table_rows(primary_dir.path()).await
+        without_pin_hashes(table_rows(primary_dir.path()).await)
     );
     assert_eq!(originals(replica_dir.path()), files);
     assert!(staging_is_empty(replica_dir.path()));
@@ -181,7 +191,7 @@ async fn an_empty_replica_becomes_an_equal_copy_and_then_follows_the_primary() {
     primary.derivatives.idle().await;
     assert_ne!(
         table_rows(replica_dir.path()).await,
-        table_rows(primary_dir.path()).await
+        without_pin_hashes(table_rows(primary_dir.path()).await)
     );
 
     // Second pull: only the two new files travel.
@@ -191,7 +201,7 @@ async fn an_empty_replica_becomes_an_equal_copy_and_then_follows_the_primary() {
     assert_eq!(downloads.load(Ordering::SeqCst), 2);
     assert_eq!(
         table_rows(replica_dir.path()).await,
-        table_rows(primary_dir.path()).await
+        without_pin_hashes(table_rows(primary_dir.path()).await)
     );
     let copied = originals(replica_dir.path());
     for (hash, bytes) in originals(primary_dir.path()) {
@@ -215,7 +225,7 @@ async fn an_empty_replica_becomes_an_equal_copy_and_then_follows_the_primary() {
     assert_eq!(library["replica"]["last_sync_at"], status["last_sync_at"]);
     assert_eq!(
         table_rows(replica_dir.path()).await,
-        table_rows(primary_dir.path()).await
+        without_pin_hashes(table_rows(primary_dir.path()).await)
     );
 
     // Started as a primary, the copy is simply the library (ADR 0012: nothing to convert).
@@ -283,11 +293,12 @@ async fn a_replica_refuses_every_write() {
     assert_eq!(table_rows(replica_dir.path()).await, rows);
     assert_eq!(originals(replica_dir.path()), originals(primary_dir.path()));
 
-    // Reading works, and so does checking a PIN, which changes nothing.
+    // Reading works, and so does checking a PIN, which changes nothing. A copy holds no PIN
+    // hashes, so there is no PIN to check.
     get(&replica, &format!("/api/artworks/{artwork}"))
         .await
         .expect(StatusCode::OK);
-    let verdict = call(
+    call(
         &replica,
         Method::POST,
         &format!("/api/profiles/{adult}/verify-pin"),
@@ -295,8 +306,7 @@ async fn a_replica_refuses_every_write() {
         Some(json!({ "pin": "2468" })),
     )
     .await
-    .expect(StatusCode::OK);
-    assert_eq!(verdict["valid"], true);
+    .expect_error(StatusCode::CONFLICT, "pin_not_set");
     // An adult can take an export from the copy with the primary switched off.
     let export = get(&replica, &format!("/api/export?profile={adult}")).await;
     assert_eq!(export.status, StatusCode::OK);
@@ -428,7 +438,7 @@ async fn an_interrupted_pull_keeps_what_it_fetched_and_the_next_one_resumes() {
     assert_eq!(downloads.load(Ordering::SeqCst), 0);
     assert_eq!(
         table_rows(replica_dir.path()).await,
-        table_rows(primary_dir.path()).await
+        without_pin_hashes(table_rows(primary_dir.path()).await)
     );
     served.stop().await;
 }
@@ -604,4 +614,270 @@ async fn snapshots_are_consistent_while_the_primary_is_written_to() {
             .await
             .expect_error(StatusCode::BAD_REQUEST, "invalid_request");
     }
+}
+
+/// The PIN hashes of a library, read straight from its database.
+async fn pin_hashes(dir: &Path) -> Vec<Value> {
+    table_rows(dir).await["profile"]
+        .iter()
+        .map(|row| row["pin_hash"].clone())
+        .filter(|hash| !hash.is_null())
+        .collect()
+}
+
+#[tokio::test]
+async fn pin_hashes_never_reach_a_replica() {
+    let (primary_dir, replica_dir) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let primary = open(&primary_dir).await;
+    populate(&primary).await;
+    let adult = default_profile(&primary).await;
+    assert_eq!(pin_hashes(primary_dir.path()).await.len(), 1);
+
+    // The snapshot has them emptied; the primary keeps its own.
+    let snapshot = get(&primary, "/api/sync/snapshot").await;
+    assert_eq!(snapshot.status, StatusCode::OK);
+    let scratch = TempDir::new().unwrap();
+    let path = scratch.path().join("snapshot.sqlite");
+    std::fs::write(&path, &snapshot.body).unwrap();
+    let pool = db::open_read_only(&path).await.unwrap();
+    let stored: Vec<Option<String>> = sqlx::query_scalar("SELECT pin_hash FROM profile")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    pool.close().await;
+    assert_eq!(stored.len(), 3);
+    assert!(stored.iter().all(Option::is_none), "{stored:?}");
+    // Nor do the old bytes linger anywhere in the file.
+    let hash = pin_hashes(primary_dir.path()).await[0]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let haystack = String::from_utf8_lossy(&snapshot.body);
+    assert!(!haystack.contains(&hash));
+    assert_eq!(pin_hashes(primary_dir.path()).await.len(), 1);
+    let verdict = call(
+        &primary,
+        Method::POST,
+        &format!("/api/profiles/{adult}/verify-pin"),
+        None,
+        Some(json!({ "pin": "2468" })),
+    )
+    .await
+    .expect(StatusCode::OK);
+    assert_eq!(verdict["valid"], true);
+
+    // A primary older than this rule still sends them, raw, and has no revision: the replica
+    // drops them all the same.
+    let raw = serve(sabotaged(
+        &primary,
+        "/api/sync/snapshot",
+        route_get({
+            let primary = primary.clone();
+            move || {
+                let primary = primary.clone();
+                async move {
+                    let dir = TempDir::new().unwrap();
+                    let path = dir.path().join("raw.sqlite");
+                    sqlx::query("VACUUM INTO ?1")
+                        .bind(path.to_str().unwrap())
+                        .execute(&primary.db)
+                        .await
+                        .unwrap();
+                    std::fs::read(&path).unwrap()
+                }
+            }
+        }),
+    ))
+    .await;
+    let replica = open_replica(replica_dir.path(), &raw.url).await;
+    // As a replica that took hashes before this rule would hold them.
+    assert_eq!(pull(&replica).await["last_sync_status"], "ok");
+    assert!(pin_hashes(replica_dir.path()).await.is_empty());
+    assert_eq!(
+        table_rows(replica_dir.path()).await,
+        without_pin_hashes(table_rows(primary_dir.path()).await)
+    );
+    let profiles = get(&replica, "/api/profiles").await.json();
+    assert!(
+        profiles
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|profile| profile["has_pin"] == false)
+    );
+    raw.stop().await;
+
+    // A copy that holds a hash from before is cleaned by the next pull.
+    sqlx::query("UPDATE profile SET pin_hash = 'taken-before' WHERE id = ?1")
+        .bind(&adult)
+        .execute(&replica.db)
+        .await
+        .unwrap();
+    replica.close().await;
+    let served = serve(app(primary.clone())).await;
+    let replica = open_replica(replica_dir.path(), &served.url).await;
+    assert_eq!(pull(&replica).await["last_sync_status"], "ok");
+    assert!(pin_hashes(replica_dir.path()).await.is_empty());
+    served.stop().await;
+}
+
+/// The primary's API, counting the snapshots taken from it.
+fn counting_snapshots(primary: Router, snapshots: Arc<AtomicUsize>) -> Router {
+    primary.layer(axum::middleware::from_fn(
+        move |request: Request, next: Next| {
+            let snapshots = snapshots.clone();
+            async move {
+                if request.uri().path() == "/api/sync/snapshot" {
+                    snapshots.fetch_add(1, Ordering::SeqCst);
+                }
+                next.run(request).await
+            }
+        },
+    ))
+}
+
+async fn revision(state: &AppState) -> String {
+    get(state, "/api/sync/revision")
+        .await
+        .expect(StatusCode::OK)["revision"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+fn changed(seen: &mut Vec<String>, next: String) {
+    assert!(!seen.contains(&next), "{next} seen before");
+    seen.push(next);
+}
+
+#[tokio::test]
+async fn the_revision_moves_with_every_change_to_the_rows() {
+    let dir = TempDir::new().unwrap();
+    let state = open(&dir).await;
+    let artist = default_profile(&state).await;
+    let mut seen = vec![revision(&state).await];
+
+    let work = upload(&state, &png(20, 20)).await;
+    changed(&mut seen, revision(&state).await);
+    // Reading changes nothing.
+    get(&state, "/api/artworks").await.expect(StatusCode::OK);
+    assert_eq!(&revision(&state).await, seen.last().unwrap());
+
+    let uri = format!("/api/artworks/{}", id(&work));
+    let steps: [(Method, String, Option<Value>); 5] = [
+        (
+            Method::PATCH,
+            uri.clone(),
+            Some(json!({ "title": "Generated" })),
+        ),
+        (Method::PUT, format!("{uri}/favorite"), None),
+        (Method::DELETE, format!("{uri}/favorite"), None),
+        (
+            Method::PUT,
+            format!("/api/profiles/{artist}/pin"),
+            Some(json!({ "pin": "1357" })),
+        ),
+        (Method::DELETE, uri.clone(), None),
+    ];
+    for (method, uri, body) in steps {
+        let reply = call(&state, method.clone(), &uri, None, body).await;
+        assert!(
+            reply.status.is_success(),
+            "{method} {uri}: {}",
+            reply.status
+        );
+        changed(&mut seen, revision(&state).await);
+    }
+
+    // It survives a restart, and another library never has the same one.
+    let last = seen.last().unwrap().clone();
+    state.close().await;
+    let state = open(&dir).await;
+    assert_eq!(revision(&state).await, last);
+    let other = TempDir::new().unwrap();
+    let other = open(&other).await;
+    assert_ne!(revision(&other).await, revision(&state).await);
+}
+
+#[tokio::test]
+async fn a_replica_takes_a_snapshot_only_when_something_changed() {
+    let (primary_dir, replica_dir) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let primary = open(&primary_dir).await;
+    populate(&primary).await;
+    let snapshots = Arc::new(AtomicUsize::new(0));
+    let served = serve(counting_snapshots(app(primary.clone()), snapshots.clone())).await;
+    let replica = open_replica(replica_dir.path(), &served.url).await;
+    let taken = || snapshots.load(Ordering::SeqCst);
+
+    assert_eq!(pull(&replica).await["last_sync_status"], "ok");
+    assert_eq!(taken(), 1);
+
+    // Nothing new: no snapshot, no replacement, and the copy is up to date as of now.
+    let before = pull(&replica).await;
+    let status = pull(&replica).await;
+    assert_eq!(status["last_sync_status"], "ok");
+    assert_ne!(status["last_sync_at"], before["last_sync_at"]);
+    assert_eq!(taken(), 1);
+
+    // A change on the primary: the next pull takes it.
+    let added = upload(&primary, &png(61, 41)).await;
+    assert_eq!(pull(&replica).await["last_sync_status"], "ok");
+    assert_eq!(taken(), 2);
+    assert_eq!(
+        table_rows(replica_dir.path()).await,
+        without_pin_hashes(table_rows(primary_dir.path()).await)
+    );
+    call(
+        &primary,
+        Method::PATCH,
+        &format!("/api/artworks/{}", id(&added)),
+        None,
+        Some(json!({ "title": "Generated afterwards" })),
+    )
+    .await
+    .expect(StatusCode::OK);
+    pull(&replica).await;
+    assert_eq!(taken(), 3);
+    let shown = get(&replica, &format!("/api/artworks/{}", id(&added)))
+        .await
+        .json();
+    assert_eq!(shown["title"], "Generated afterwards");
+
+    // What the copy knows survives its restart.
+    replica.close().await;
+    let replica = open_replica(replica_dir.path(), &served.url).await;
+    pull(&replica).await;
+    assert_eq!(taken(), 3);
+
+    // A copy whose own rows moved (by hand, or a database put back) takes a snapshot again.
+    sqlx::query("UPDATE artwork SET title = 'Changed here' WHERE id = ?1")
+        .bind(id(&added))
+        .execute(&replica.db)
+        .await
+        .unwrap();
+    pull(&replica).await;
+    assert_eq!(taken(), 4);
+    assert_eq!(
+        table_rows(replica_dir.path()).await,
+        without_pin_hashes(table_rows(primary_dir.path()).await)
+    );
+    replica.close().await;
+    served.stop().await;
+
+    // A primary too old to tell its revision is pulled from in full every time.
+    let old = serve(counting_snapshots(
+        sabotaged(
+            &primary,
+            "/api/sync/revision",
+            route_get(|| async { StatusCode::NOT_FOUND }),
+        ),
+        snapshots.clone(),
+    ))
+    .await;
+    let replica = open_replica(replica_dir.path(), &old.url).await;
+    for expected in [5, 6] {
+        assert_eq!(pull(&replica).await["last_sync_status"], "ok");
+        assert_eq!(taken(), expected);
+    }
+    old.stop().await;
 }

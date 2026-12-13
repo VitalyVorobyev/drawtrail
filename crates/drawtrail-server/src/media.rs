@@ -198,6 +198,13 @@ impl Drop for StagingWriter {
     }
 }
 
+impl StagedFile {
+    /// Where the file is in `staging/`, for reading it before it is committed.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
 impl Drop for StagedFile {
     fn drop(&mut self) {
         if !self.committed {
