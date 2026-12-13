@@ -25,12 +25,13 @@ Alternatives considered:
   - There is one writable library and no two-way sync.
 - **Phones.** The parent's iPhone and the son's Android phone use the installed web app (ADR 0013). On the iPhone an **iOS Shortcut** appears in the Photos share sheet as "Add to DrawTrail". It sends each picture to `POST /api/artworks` as a multipart form with `file`, `artist_id` and `on_duplicate=skip`. This is the share path iOS web apps lack. No native apps.
 - **An upload queue on the device.** Pictures captured, picked or shared in the web app are first stored on the device (IndexedDB) and sent when the server answers. The queue replaces the Cache Storage hand-off of shared files in ADR 0013. It stores bytes unchanged, keeps an entry until the server has confirmed it, and shows what is waiting. Each device has a default artist for what it adds ("Set up this device" shows the address and artist ID the Shortcut needs).
-- **Server rules that make retries safe** (written here as the design; each is a ticket in the backlog until merged):
-  - `POST /api/artworks` accepts `on_duplicate=skip`: when the same bytes are already an original of a work outside the trash by that artist, the answer is `200` with that work and nothing new is created.
-  - A write with a foreign `Origin` header is refused, so a web page on another site cannot write to the library through a family member's browser.
+- **Server rules that make retries safe** (built):
+  - `POST /api/artworks` accepts `on_duplicate=skip`: when the same bytes are already a page image (`original` or `render`) of a work outside the trash by that artist, the answer is `200` with that work (the oldest) and nothing new is created. Racing retries make one work.
+  - A write with a foreign `Origin` header is refused (`403 foreign_origin`), so a web page on another site cannot write to the library through a family member's browser.
+  - Every request must name a host the server answers to (`403 host_not_allowed`), which stops DNS rebinding (ADR 0007).
   - The replica snapshot carries no PIN hashes. PINs stay on the primary.
-  - A replica skips the snapshot when nothing changed on the primary.
-  - The server writes one log line per request: method, route, status and duration, never names, titles or contents.
+  - A replica skips the snapshot when nothing changed on the primary (`GET /api/sync/revision`, ADR 0012).
+  - The server writes one log line per request: method, route pattern, status, duration and request size, never names, titles, contents or query strings.
 
 ## Consequences
 

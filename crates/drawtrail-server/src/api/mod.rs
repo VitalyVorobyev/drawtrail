@@ -9,6 +9,7 @@ pub mod library;
 pub mod media;
 pub mod pages;
 pub mod profiles;
+mod request_log;
 pub mod stories;
 pub mod sync;
 pub mod tags;
@@ -26,7 +27,7 @@ use sqlx::SqlitePool;
 use utoipa::OpenApi;
 use uuid::Uuid;
 
-use crate::{db, error::ApiError, state::AppState};
+use crate::{db, error::ApiError, hosts, state::AppState};
 
 /// Largest accepted request body: phone photos and project files, streamed to disk.
 pub const MAX_UPLOAD_BYTES: usize = 512 * 1024 * 1024;
@@ -108,6 +109,7 @@ pub fn app(state: AppState) -> Router {
         .route("/media/{sha256}/thumb", get(media::get_thumb))
         .route("/media/{sha256}/preview", get(media::get_preview))
         .route("/export", get(export::export))
+        .route("/sync/revision", get(sync::get_revision))
         .route("/sync/snapshot", get(sync::get_snapshot))
         .route("/sync/originals", get(sync::list_originals))
         .route("/sync/status", get(sync::get_status))
@@ -117,7 +119,17 @@ pub fn app(state: AppState) -> Router {
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             sync::refuse_writes_on_replica,
-        ));
+        ))
+        // Before the replica's refusal: a foreign page learns nothing about this server.
+        .layer(axum::middleware::from_fn(refuse_foreign_origins))
+        // Every request, reads too: a name this server does not answer to is refused (DNS
+        // rebinding).
+        .layer(axum::middleware::from_fn_with_state(
+            state.allowed_hosts.clone(),
+            hosts::refuse_unknown_hosts,
+        ))
+        // Outermost, so refusals are logged too.
+        .layer(axum::middleware::from_fn(request_log::log_request));
     Router::new().nest("/api", api).with_state(state)
 }
 
@@ -170,6 +182,7 @@ pub fn app(state: AppState) -> Router {
         media::get_thumb,
         media::get_preview,
         export::export,
+        sync::get_revision,
         sync::get_snapshot,
         sync::list_originals,
         sync::get_status,
@@ -183,6 +196,74 @@ pub fn openapi_json() -> String {
     ApiDoc::openapi()
         .to_pretty_json()
         .expect("the OpenAPI document serialises")
+}
+
+/// Refuses a changing request that a browser sent from a page of another site:
+/// `403 { "code": "foreign_origin" }`.
+///
+/// Browsers name the page's origin in `Origin` on every POST, PUT, PATCH and DELETE. Without a
+/// login, this is what stops a page elsewhere on the web from posting to the home server
+/// through the family's own browser. Requests without `Origin` (curl, the iOS Shortcut, a
+/// replica pulling) pass: a browser always sends it on these methods, and a site cannot remove
+/// it. Reads pass too.
+///
+/// The origin's host and port must equal the request's `Host`, or one entry of
+/// `X-Forwarded-Host`. Tailscale Serve passes the public host on in both; the dev server's proxy
+/// (`apps/web/vite.config.ts`) rewrites `Host` and keeps the browser's in `X-Forwarded-Host`.
+/// Trusting that header weakens nothing: a page of another site cannot set it on a request
+/// without the server agreeing first (CORS), which it never does.
+pub async fn refuse_foreign_origins(
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    use axum::{http::Method, response::IntoResponse};
+    let reads = matches!(
+        *request.method(),
+        Method::GET | Method::HEAD | Method::OPTIONS
+    );
+    if !reads && !same_origin(request.headers()) {
+        return forbidden("foreign_origin").into_response();
+    }
+    next.run(request).await
+}
+
+fn same_origin(headers: &axum::http::HeaderMap) -> bool {
+    use axum::http::header::{HOST, ORIGIN};
+    let Some(origin) = headers.get(ORIGIN) else {
+        return true;
+    };
+    // `null` (a sandboxed page, a file) and anything unparseable never match.
+    let Some((scheme, authority)) = origin
+        .to_str()
+        .ok()
+        .and_then(|origin| origin.split_once("://"))
+    else {
+        return false;
+    };
+    let wanted = normalise_authority(scheme, authority);
+    if wanted.is_empty() {
+        return false;
+    }
+    let host = headers.get(HOST).into_iter();
+    let forwarded = headers.get_all("x-forwarded-host").into_iter();
+    host.chain(forwarded)
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .any(|candidate| normalise_authority(scheme, candidate.trim()) == wanted)
+}
+
+/// Lowercase host and port, without the scheme's default port.
+fn normalise_authority(scheme: &str, authority: &str) -> String {
+    let authority = authority.trim_end_matches('/').to_ascii_lowercase();
+    let default_port = match scheme.to_ascii_lowercase().as_str() {
+        "http" => Some(":80"),
+        "https" => Some(":443"),
+        _ => None,
+    };
+    match default_port.and_then(|port| authority.strip_suffix(port)) {
+        Some(bare) => bare.to_owned(),
+        None => authority,
+    }
 }
 
 /// The profile a request acts as: the `X-Drawtrail-Profile` header, or the default profile.

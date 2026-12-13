@@ -31,7 +31,7 @@ The Studio, with tags, is the product. What comes after it is decided from real 
 | # | Question | Blocks |
 |---|---|---|
 | Q3 | Which apps does the artist draw in digitally, and what do they export (image, project file, time-lapse)? | M1-4 |
-| Q4 | Roughly how large is the paper backlog, and is it already photographed? | M1-3 |
+| Q4 | Roughly how large is the paper backlog, and is it already photographed? | Importing the backlog (M1 done) |
 | Q5 | Interface language: English only, or a second language? | Nothing yet |
 
 ## Spikes
@@ -49,18 +49,10 @@ The Studio, with tags, is the product. What comes after it is decided from real 
 | M0-9 | Server serves the built web app; one command builds a single binary. **Serving done** (`DRAWTRAIL_WEB_DIR`, SPA fallback, cache headers); left: one build command, checked on a fresh checkout with the real web app | A fresh checkout builds and runs with the documented commands |
 | M0-10 | End-to-end test: import, restart, verify | Runs in CI with a generated fixture |
 
-## 2. Server: safe retries and hardening
-
-A queue and a Shortcut send the same picture more than once. These make that harmless.
+## 2. Server
 
 | ID | Goal | Done when |
 |---|---|---|
-| M1-23 | `on_duplicate=skip` on `POST /api/artworks`: when the same bytes are already an original of a work outside the trash by that artist, answer `200` with that work and create nothing | Posting the same file twice for one artist gives one work; for another artist, a second work; a trashed work does not count; generated fixtures |
-| M1-24 | Refuse writes with a foreign `Origin` header (another site cannot write through a family member's browser). Requests without `Origin` and same-origin requests pass | A test posts with a foreign `Origin` and is refused with a code; the web app and the Shortcut still work |
-| M1-25 | The replica snapshot carries no PIN hashes ([ADR 0014](adr/0014-macbook-primary-and-device-queue.md)) | A replica's `has_pin` is false for every profile; the ADR 0008 and 0012 texts say so |
-| M1-26 | A replica skips the snapshot when nothing changed on the primary | A pull with no change on the primary transfers no snapshot |
-| M1-27 | One log line per request: method, route, status, duration. No names, titles or contents | A test reads the log of a few requests and finds no payload |
-| M1-3 | Batch import, the server half: a way to ask "do you have these bytes?" before sending. **Web done**: many files or a dropped or picked folder, duplicates flagged from `duplicate_of` with one tap to move the extra copies to the trash, files already in the list skipped on a re-run | Interrupting and re-running, even after a reload, creates no duplicates and loses nothing |
 | M0-11 | Derivatives in sRGB: convert embedded colour profiles (for example Display P3 phone photos) when generating thumbnails and previews | A generated wide-gamut fixture yields a derivative with the expected sRGB colours; recipe version bumped |
 
 ## 3. Web: upload queue, device setup, whose drawing

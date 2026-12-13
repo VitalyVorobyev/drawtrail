@@ -33,7 +33,7 @@ pub const MANIFEST_NAME: &str = "manifest.json";
 pub const ORIGINALS_DIR: &str = "originals";
 
 /// Profile columns that never leave the library.
-const OMITTED_PROFILE_COLUMNS: [&str; 1] = ["pin_hash"];
+const OMITTED_PROFILE_COLUMNS: [&str; 1] = db::SECRET_PROFILE_COLUMNS;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Manifest {

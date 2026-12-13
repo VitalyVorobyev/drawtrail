@@ -19,6 +19,7 @@ use utoipa::{IntoParams, ToSchema};
 
 use super::{conflict, media::FileBytes};
 use crate::{
+    db,
     error::{ApiError, ErrorBody},
     media::is_sha256,
     state::AppState,
@@ -59,7 +60,7 @@ pub async fn refuse_writes_on_replica(
     get,
     path = "/api/sync/snapshot",
     responses(
-        (status = 200, description = "A consistent copy of the database as one SQLite file, taken at the moment of the request. Includes PIN hashes: it is for a replica, not for export", content_type = "application/vnd.sqlite3", body = FileBytes),
+        (status = 200, description = "A consistent copy of the database as one SQLite file, taken at the moment of the request. PIN hashes are emptied in the copy", content_type = "application/vnd.sqlite3", body = FileBytes),
         (status = 500, body = ErrorBody)
     )
 )]
@@ -70,12 +71,17 @@ pub async fn get_snapshot(State(state): State<AppState>) -> Result<Response, Api
         .ok_or_else(|| ApiError::internal("snapshot", "the library path is not UTF-8"))?;
     // `VACUUM INTO` reads inside one transaction: writers carry on, and the copy is the
     // database as it was at one instant.
-    let made = sqlx::query("VACUUM INTO ?1")
+    let made = match sqlx::query("VACUUM INTO ?1")
         .bind(target)
         .execute(&state.db)
-        .await;
+        .await
+    {
+        // A replica has no use for PIN hashes, and nothing secret travels.
+        Ok(_) => db::clear_snapshot_secrets(&path).await,
+        Err(err) => Err(err),
+    };
     let file = match made {
-        Ok(_) => File::open(&path).await,
+        Ok(()) => File::open(&path).await,
         Err(err) => {
             let _ = tokio::fs::remove_file(&path).await;
             return Err(err.into());
@@ -95,6 +101,27 @@ pub async fn get_snapshot(State(state): State<AppState>) -> Result<Response, Api
     );
     headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
     Ok((headers, Body::from_stream(ReaderStream::new(file))).into_response())
+}
+
+/// Where the library stands, for a replica to tell whether anything changed.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct SyncRevision {
+    /// Opaque. Equal values mean equal rows; any change to the library gives a new value.
+    pub revision: String,
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/sync/revision",
+    responses(
+        (status = 200, description = "The library's current revision. Cheap: a replica asks this before it downloads a snapshot", body = SyncRevision),
+        (status = 500, body = ErrorBody)
+    )
+)]
+pub async fn get_revision(State(state): State<AppState>) -> Result<Json<SyncRevision>, ApiError> {
+    Ok(Json(SyncRevision {
+        revision: db::revision(&state.db).await?,
+    }))
 }
 
 #[derive(Debug, Deserialize, IntoParams)]

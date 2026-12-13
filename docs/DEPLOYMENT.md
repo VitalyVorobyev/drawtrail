@@ -64,6 +64,8 @@ With the Mac app the `tailscale` command may not be on the `PATH`; it is `/Appli
 
 **The alternative: the home network.** Set `DRAWTRAIL_ADDR='0.0.0.0:4780'` in `config.env`, restart, and open `http://<the MacBook's local name or IP>:4780`. No third party, but it is plain HTTP (no audio recording, no installing on a home screen), anyone on the home Wi-Fi can use the app and fetch the whole library, and it does not work away from home. For a first look only. Never forward the port on the router.
 
+**Names the server answers to.** It refuses a request whose host is not `localhost`, an IP address, a `*.ts.net` name (Tailscale) or a `*.local` name (the Mac's own network name), with `403 host_not_allowed`; this keeps web pages elsewhere out (ADR 0007). Any other name, for example one set up on the home router, goes in `config.env` as `DRAWTRAIL_ALLOWED_HOSTS='studio.home.example'` (comma-separated), then restart. The scripts never write or change this line.
+
 ## 3. The phones and the iPad
 
 DrawTrail installs from the browser: an icon on the home screen, its own window, the camera a tap away (ADR 0013). It needs the HTTPS address from section 2, and Tailscale on the device first.
@@ -83,7 +85,7 @@ A child's device can be added without giving the child the account: sign in on i
 
 ### The iPhone Shortcut: "Add to DrawTrail"
 
-This is the share path iOS web apps lack. It needs the server rule `on_duplicate=skip` (*planned*, see the backlog). In the Shortcuts app on the iPhone:
+This is the share path iOS web apps lack. It relies on the server rule `on_duplicate=skip`: sending the same picture again for the same artist answers the work it already made, so a re-run of the Shortcut adds nothing twice. In the Shortcuts app on the iPhone:
 
 1. New Shortcut. In its details turn on **Show in Share Sheet** and accept **Images**. Name it "Add to DrawTrail".
 2. Add **Receive Images from Share Sheet**.
@@ -145,7 +147,7 @@ cd ~/drawtrail
 scripts/install.sh --role replica --primary-url https://<machine>.<tailnet>.ts.net
 ```
 
-The replica starts with an empty library, takes on the primary's identity at its first pull, and from then on pulls every five minutes while the MacBook is reachable: first the originals it lacks (each checked against its SHA-256 before it is stored), then a snapshot of the database, which replaces its own in one transaction. A pull that fails leaves the previous copy in place.
+The replica starts with an empty library, takes on the primary's identity at its first pull, and from then on pulls every five minutes while the MacBook is reachable: first the originals it lacks (each checked against its SHA-256 before it is stored), then, if anything changed on the MacBook since the last one, a snapshot of the database, which replaces its own in one transaction. A pull with nothing new transfers no snapshot; after the MacBook's server restarts, the first pull takes one in full. A pull that fails leaves the previous copy in place. The copy holds no PINs: an adult's PIN is checked only on the MacBook.
 
 Open `http://127.0.0.1:4780` on the mini for the copy. It is read-only: every change is refused with `read_only_replica`. The copy's banner links to the live studio, and the live app's "Can't reach the studio" screen offers the copy on this Mac (*planned*). Its state:
 

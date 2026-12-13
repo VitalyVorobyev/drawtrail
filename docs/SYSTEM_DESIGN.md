@@ -30,7 +30,7 @@ Status: design for M0–M1. Sections marked *later* are direction, not commitmen
 
 ```
 <library>/
-  drawtrail.sqlite          metadata (WAL mode)
+  drawtrail.sqlite          metadata (WAL mode), schema version 4
   originals/ab/cd/<sha256>  imported files, immutable, read-only on disk
   derived/<sha256>/<recipe> thumbnails, previews, straightened images (cache)
   staging/                  uploads in flight
@@ -39,13 +39,14 @@ Status: design for M0–M1. Sections marked *later* are direction, not commitmen
 
 - `originals/` is content-addressed: the file name is the SHA-256 of its bytes. Storing the same file twice is a no-op.
 - `derived/` can be deleted at any time; the server rebuilds it.
+- Besides the content tables the database has `library_revision`: one row, a counter that triggers bump on every change to a replicated row, so a replica can ask whether anything changed (ADR 0012). It is bookkeeping and is not exported.
 - The location is configured at start (`DRAWTRAIL_LIBRARY`). It is outside the repository and git-ignored by default paths.
 
 ## Import path
 
 The one place where irreplaceable data enters. It must not lose or half-write anything.
 
-1. The client uploads a file. The server streams it to `staging/`, hashing as it goes.
+1. The client uploads a file. The server streams it to `staging/`, hashing as it goes, and reads the image's pixel size there (for HEIC with `sips -g` and the file's turn, without converting it).
 2. On completion: fsync, then atomic rename into `originals/` (skipped if the hash already exists).
 3. One database transaction creates the asset row and, for a new work, the artwork and page.
 4. A derivative job is queued. The upload response does not wait for it.
@@ -56,6 +57,7 @@ Failure handling:
 - Crash between 2 and 3: an orphan in `originals/`. Harmless; reported by the integrity check, removed only by an explicit clean-up.
 - A row without bytes cannot happen.
 - A batch import is per-file: one bad file is reported and the rest continue. Re-running the same batch creates no duplicates of assets, and flags works whose bytes already exist.
+- An upload sent with `on_duplicate=skip` is safe to retry: when the artist already has a work outside the trash with the same bytes as a page image (`original` or `render`), nothing is created and that work is answered with `200`. The look-up and the insert are one `BEGIN IMMEDIATE` transaction, so retries racing each other make one work. Without the field equal bytes still make a new work, flagged by `duplicate_of`.
 
 ## Derivatives
 
@@ -97,15 +99,16 @@ Known gaps after M0-8, to be closed by later tickets:
 
 - A wall tile uses the 400 px thumbnail, or the 2000 px preview when the thumbnail would be stretched by more than 1.6× (panoramas, dense screens). A mid-size derivative or a `srcset` from the server would be better than either.
 - Previous / next in the viewer follow the part of the wall that is loaded. A deep link to a work beyond it opens the work but has no neighbours until the wall has paged that far.
-- Import is one work per file, with no duplicate warning and no resume (M1-3).
+- Import is one work per file. Duplicates are flagged from `duplicate_of`, and files already in the list are skipped on a re-run, but the web import does not send `on_duplicate=skip` yet; the upload queue will (ADR 0014).
 
 ## Access and security
 
 - The server listens on loopback. Tailscale Serve on the same machine gives the family's devices one private HTTPS address for it (ADR 0007). Listening on the home network directly is a setting, with costs: see [DEPLOYMENT](DEPLOYMENT.md).
 - Any device that can reach the server can use it: the network is the trust boundary.
+- Every request must name a host the server answers to (`localhost`, an IP address, `*.ts.net`, `*.local`, or `DRAWTRAIL_ALLOWED_HOSTS`), and a write that carries `Origin` must come from the host it is sent to. Together they keep web pages of other sites out, DNS rebinding included (ADR 0007). They are not authentication.
 - A profile picker chooses who is acting. Adult profiles may set a PIN, which guards destructive actions: emptying the trash, restore, changing settings.
 - Audio recording, installing the app on a phone, its service worker and keeping the screen on need HTTPS: Tailscale Serve (ADR 0007).
-- No telemetry. Logs contain IDs and sizes, never names, titles, stories or file contents.
+- No telemetry. Logs contain IDs and sizes, never names, titles, stories or file contents. The server writes one line per API request: method, route pattern, status, milliseconds and request size, never the query string; health checks and pictures are left out.
 - Uploaded file names are stored as metadata and never used as paths.
 
 ## Backup, export, restore
@@ -113,7 +116,7 @@ Known gaps after M0-8, to be closed by later tickets:
 - **Export:** a directory or ZIP with `manifest.json` (schema version, library ID, every entity) and `originals/<sha256>`. Derivatives are not included.
 - **Restore:** into an empty library only. Verifies every checksum and reference, rejects unsafe paths, reports exactly what is missing. A restore that finds a problem creates nothing.
 - **Integrity check:** `drawtrail-server verify` re-hashes every original and reports missing files, changed files and orphans.
-- **Replica** (ADR 0012, 0014): the Mac mini runs the same binary as a read-only replica and pulls a consistent database snapshot plus any originals it lacks. Because originals are immutable and content-addressed, this is incremental by nature. It is the scheduled backup, and it keeps the library browsable when the MacBook is asleep.
+- **Replica** (ADR 0012, 0014): the Mac mini runs the same binary as a read-only replica and pulls any originals it lacks, then a consistent database snapshot when the primary's revision says something changed. The snapshot has no PIN hashes. Because originals are immutable and content-addressed, this is incremental by nature. It is the scheduled backup, and it keeps the library browsable when the MacBook is asleep.
 - **Upload queue** (ADR 0014): pictures captured, picked or shared in the web app wait in IndexedDB on the device and are sent when the server answers, with `on_duplicate=skip` so a retry creates nothing twice.
 - **Restore drill:** an automated test restores an export into a fresh library and compares. A manual drill on a second machine is part of finishing M1.
 - Do not point Time Machine or a file-sync tool at a live `drawtrail.sqlite` and call it a backup; use the export or the snapshot.

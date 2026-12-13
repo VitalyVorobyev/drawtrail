@@ -468,6 +468,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sync/revision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_revision"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sync/snapshot": {
         parameters: {
             query?: never;
@@ -700,6 +716,7 @@ export interface components {
              * @description One image file.
              */
             file: string;
+            on_duplicate?: components["schemas"]["OnDuplicate"] | null;
             origin?: components["schemas"]["Origin"] | null;
         };
         Asset: {
@@ -878,6 +895,11 @@ export interface components {
             kind: components["schemas"]["ProfileKind"];
         };
         /**
+         * @description What an upload of bytes the artist already has in a work does.
+         * @enum {string}
+         */
+        OnDuplicate: "keep" | "skip";
+        /**
          * @description How a work came to be.
          * @enum {string}
          */
@@ -1015,6 +1037,11 @@ export interface components {
          * @enum {string}
          */
         SyncPhase: "listing" | "originals" | "snapshot" | "applying";
+        /** @description Where the library stands, for a replica to tell whether anything changed. */
+        SyncRevision: {
+            /** @description Opaque. Equal values mean equal rows; any change to the library gives a new value. */
+            revision: string;
+        };
         /** @description A replica's view of its primary. */
         SyncStatus: {
             /** @description A pull is running now. */
@@ -1201,6 +1228,15 @@ export interface operations {
             };
         };
         responses: {
+            /** @description With `on_duplicate=skip`: the artist's existing work with these bytes. Nothing was created */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtworkDetail"];
+                };
+            };
             /** @description The new artwork. `duplicate_of` names works that already use the same bytes */
             201: {
                 headers: {
@@ -1210,6 +1246,7 @@ export interface operations {
                     "application/json": components["schemas"]["ArtworkDetail"];
                 };
             };
+            /** @description `invalid_request` with the `field` at fault (`artist_id`, `origin`, `on_duplicate`, `file`), or `unknown_profile` */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -3084,6 +3121,34 @@ export interface operations {
             };
         };
     };
+    get_revision: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The library's current revision. Cheap: a replica asks this before it downloads a snapshot */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SyncRevision"];
+                };
+            };
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     get_snapshot: {
         parameters: {
             query?: never;
@@ -3093,7 +3158,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description A consistent copy of the database as one SQLite file, taken at the moment of the request. Includes PIN hashes: it is for a replica, not for export */
+            /** @description A consistent copy of the database as one SQLite file, taken at the moment of the request. PIN hashes are emptied in the copy */
             200: {
                 headers: {
                     [name: string]: unknown;
