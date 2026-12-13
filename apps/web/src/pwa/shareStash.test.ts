@@ -2,15 +2,15 @@
 // Node's own Request and FormData parse a multipart body the way a service worker's do.
 import { expect, test } from "vitest";
 
+import { MemoryOutboxStore } from "../outbox/outboxStore";
 import { FakeCache } from "./fakeCache";
 import {
   SHARE_FIELD,
   SHARE_TARGET_PATH,
   filesOfShare,
-  newBatch,
   receiveShare,
   sharedOutcome,
-  stashFiles,
+  stashFilesLegacy,
   takeStashedFiles,
 } from "./shareStash";
 
@@ -28,51 +28,35 @@ function shareRequest(files: File[], extra?: (form: FormData) => void): Request 
   return new Request(`${ORIGIN}${SHARE_TARGET_PATH}`, { method: "POST", body: form });
 }
 
-async function bytesOf(file: File): Promise<number[]> {
+async function bytesOf(file: Blob): Promise<number[]> {
   return [...new Uint8Array(await file.arrayBuffer())];
 }
 
-test("a share is put aside whole and handed over in the order it was shared", async () => {
-  const cache = new FakeCache();
+test("a share goes into the outbox whole, in the order shared, as new works waiting for this device's artist", async () => {
+  const store = new MemoryOutboxStore(true);
   const request = shareRequest([
     picture("IMG_0002.jpg", [2, 2, 2]),
     picture("рисунок №1 (дракон).heic", [1, 0, 255, 7], "image/heic", 1_600_000_000_000),
     picture("scan.png", [9], "image/png"),
   ]);
 
-  const next = await receiveShare(request, () => Promise.resolve(cache), "batch-a");
+  const next = await receiveShare(request, () => Promise.resolve(store), 5_000);
   expect(next).toBe("/?shared=3");
-  expect(cache.entries.size).toBe(3);
 
-  const files = await takeStashedFiles(cache);
-  expect(files.map((file) => file.name)).toEqual(["IMG_0002.jpg", "рисунок №1 (дракон).heic", "scan.png"]);
-  expect(files.map((file) => file.type)).toEqual(["image/jpeg", "image/heic", "image/png"]);
-  expect(await bytesOf(files[1] as File)).toEqual([1, 0, 255, 7]);
-  // The date survives where the browser sends it; a multipart form does not carry it.
-  expect(files.every((file) => file.lastModified > 0)).toBe(true);
-
-  // Taken once: the stash is empty afterwards.
-  expect(cache.entries.size).toBe(0);
-  expect(await takeStashedFiles(cache)).toEqual([]);
-});
-
-test("the stash keeps name, type, date and bytes exactly", async () => {
-  const cache = new FakeCache();
-  await stashFiles(cache, [picture("a b%20c.jpg", [5, 6], "image/jpeg", 1_650_000_000_123), picture("no-type", [1], "")], "batch");
-  const [first, second] = await takeStashedFiles(cache);
-  expect(first?.name).toBe("a b%20c.jpg");
-  expect(first?.lastModified).toBe(1_650_000_000_123);
-  expect(await bytesOf(first as File)).toEqual([5, 6]);
-  expect(second?.name).toBe("no-type");
-  expect(second?.type).toBe("application/octet-stream");
+  const records = await store.list();
+  expect(records.map((record) => record.name)).toEqual(["IMG_0002.jpg", "рисунок №1 (дракон).heic", "scan.png"]);
+  expect(records.map((record) => record.type)).toEqual(["image/jpeg", "image/heic", "image/png"]);
+  expect(await bytesOf(records[1]?.blob ?? new Blob())).toEqual([1, 0, 255, 7]);
+  expect(records.every((record) => record.source === "share" && record.actingId === null)).toBe(true);
+  expect(records.map((record) => record.target)).toEqual(Array(3).fill({ kind: "work", artistId: null, title: "" }));
 });
 
 test("two shares before the app opens are both kept, the earlier one first", async () => {
-  const cache = new FakeCache();
-  const open = () => Promise.resolve(cache);
-  await receiveShare(shareRequest([picture("second-share.jpg", [2])]), open, newBatch(2_000, 0.1));
-  await receiveShare(shareRequest([picture("first-share-a.jpg", [1]), picture("first-share-b.jpg", [1, 1])]), open, newBatch(1_000, 0.9));
-  expect((await takeStashedFiles(cache)).map((file) => file.name)).toEqual(["first-share-a.jpg", "first-share-b.jpg", "second-share.jpg"]);
+  const store = new MemoryOutboxStore(true);
+  const open = () => Promise.resolve(store);
+  await receiveShare(shareRequest([picture("first-a.jpg", [1]), picture("first-b.jpg", [1, 1])]), open, 1_000);
+  await receiveShare(shareRequest([picture("second.jpg", [2])]), open, 2_000);
+  expect((await store.list()).map((record) => record.name)).toEqual(["first-a.jpg", "first-b.jpg", "second.jpg"]);
 });
 
 test("only files in the share's field count: text fields and empty files are left out", () => {
@@ -85,9 +69,9 @@ test("only files in the share's field count: text fields and empty files are lef
   expect(filesOfShare(form).map((file) => file.name)).toEqual(["real.jpg"]);
 });
 
-test("a share that cannot be read or stored still opens the app, which is told it failed", async () => {
-  const cache = new FakeCache();
-  const open = () => Promise.resolve(cache);
+test("a share that cannot be read or kept still opens the app, which is told it failed", async () => {
+  const store = new MemoryOutboxStore(true);
+  const open = () => Promise.resolve(store);
 
   const noFiles = shareRequest([], (form) => form.append("text", "just words"));
   expect(await receiveShare(noFiles, open)).toBe("/?shared=failed");
@@ -99,14 +83,32 @@ test("a share that cannot be read or stored still opens the app, which is told i
   });
   expect(await receiveShare(notAForm, open)).toBe("/?shared=failed");
 
-  const full = () => Promise.reject(new DOMException("no room", "QuotaExceededError"));
-  expect(await receiveShare(shareRequest([picture("a.jpg", [1])]), full)).toBe("/?shared=failed");
-  expect(cache.entries.size).toBe(0);
+  const full = new MemoryOutboxStore(true);
+  full.put = () => Promise.reject(new DOMException("no room", "QuotaExceededError"));
+  expect(await receiveShare(shareRequest([picture("a.jpg", [1])]), () => Promise.resolve(full))).toBe("/?shared=failed");
+
+  // No IndexedDB in the worker: a store in memory would be gone when the worker stops.
+  const forgetful = new MemoryOutboxStore(false);
+  expect(await receiveShare(shareRequest([picture("a.jpg", [1])]), () => Promise.resolve(forgetful))).toBe("/?shared=failed");
+  expect(forgetful.records.size).toBe(0);
+  expect(store.records.size).toBe(0);
 });
 
-test("a failure while reading leaves the stash as it was", async () => {
+test("what an older version left in Cache Storage comes out once, bytes and names intact", async () => {
   const cache = new FakeCache();
-  await stashFiles(cache, [picture("a.jpg", [1]), picture("b.jpg", [2])], "batch");
+  await stashFilesLegacy(cache, [picture("a b%20c.jpg", [5, 6], "image/jpeg", 1_650_000_000_123), picture("no-type", [1], "")], "batch");
+  const [first, second] = await takeStashedFiles(cache);
+  expect(first?.name).toBe("a b%20c.jpg");
+  expect(first?.lastModified).toBe(1_650_000_000_123);
+  expect(await bytesOf(first as File)).toEqual([5, 6]);
+  expect(second?.type).toBe("application/octet-stream");
+  expect(cache.entries.size).toBe(0);
+  expect(await takeStashedFiles(cache)).toEqual([]);
+});
+
+test("a failure while reading the old stash leaves it as it was", async () => {
+  const cache = new FakeCache();
+  await stashFilesLegacy(cache, [picture("a.jpg", [1]), picture("b.jpg", [2])], "batch");
   const match = cache.match;
   let calls = 0;
   cache.match = (request) => {

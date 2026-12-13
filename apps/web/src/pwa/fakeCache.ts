@@ -1,4 +1,4 @@
-/** For tests: an in-memory stand-in for the browser's cache storage, as far as the share stash uses it. */
+/** For tests: an in-memory stand-in for the browser's cache storage, as far as the legacy share stash uses it. */
 import type { StashCache } from "./shareStash";
 
 const ORIGIN = "http://drawtrail.test";
@@ -20,9 +20,14 @@ export class FakeCache implements StashCache {
 }
 
 /** A `caches` global holding the given caches by name. */
-export function fakeCacheStorage(caches: Record<string, FakeCache>): Pick<CacheStorage, "has" | "open"> {
+export function fakeCacheStorage(caches: Record<string, FakeCache>): Pick<CacheStorage, "has" | "open" | "delete"> {
   return {
     has: (name) => Promise.resolve(name in caches),
+    delete: (name) => {
+      const had = name in caches;
+      delete caches[name];
+      return Promise.resolve(had);
+    },
     open: (name) => {
       caches[name] ??= new FakeCache();
       return Promise.resolve(caches[name] as unknown as Cache);

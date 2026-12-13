@@ -6,6 +6,9 @@ import { vi } from "vitest";
 
 import type { ArtworkDetail, ArtworkList, ArtworkSummary, BulkTags, Library, Profile, Tag, TagPatch } from "../api/types";
 import { AppRoutes, Providers, createQueryClient } from "../App";
+import { setOutboxOpener } from "../outbox/deviceOutbox";
+import { MemoryOutboxStore } from "../outbox/outboxStore";
+import type { OutboxStore } from "../outbox/outboxStore";
 
 export const artist: Profile = {
   id: "profile-artist",
@@ -337,8 +340,12 @@ export function stubServer(server: FakeServer) {
   return mock;
 }
 
-/** Renders the whole app at `route` with a fresh query cache. */
-export function renderApp(route = "/"): RenderResult {
+/**
+ * Renders the whole app at `route` with a fresh query cache. The outbox is `outbox`, or a fresh
+ * store that behaves as a kept one (happy-dom has no IndexedDB).
+ */
+export function renderApp(route = "/", outbox: OutboxStore = new MemoryOutboxStore(true)): RenderResult {
+  setOutboxOpener(() => Promise.resolve(outbox));
   return render(
     <Providers client={createQueryClient()}>
       <MemoryRouter initialEntries={[route]}>
@@ -355,4 +362,65 @@ export function stubLayoutWidth(width: number): () => void {
   return () => {
     if (original) Object.defineProperty(HTMLElement.prototype, "clientWidth", original);
   };
+}
+
+export interface SentUpload {
+  url: string;
+  /** The text fields of the form, by name. */
+  fields: Record<string, string>;
+  file: File | null;
+  headers: Record<string, string>;
+  /** Answers with this status and JSON body. */
+  respond: (status: number, body: unknown) => void;
+  /** No answer at all: the network failed. */
+  fail: () => void;
+}
+
+/** Replaces `XMLHttpRequest`, which uploads go out through. Each request waits until the test answers it. */
+export function stubUploads(): SentUpload[] {
+  const sent: SentUpload[] = [];
+  class FakeXhr {
+    status = 0;
+    responseText = "";
+    responseType = "";
+    readonly #listeners = new Map<string, (() => void)[]>();
+    readonly #headers: Record<string, string> = {};
+    #url = "";
+    upload = { addEventListener: () => {} };
+    open = (_method: string, url: string) => {
+      this.#url = url;
+    };
+    setRequestHeader = (name: string, value: string) => {
+      this.#headers[name] = value;
+    };
+    addEventListener = (type: string, listener: () => void) => {
+      this.#listeners.set(type, [...(this.#listeners.get(type) ?? []), listener]);
+    };
+    #fire(type: string) {
+      for (const listener of this.#listeners.get(type) ?? []) listener();
+    }
+    abort = () => this.#fire("abort");
+    send = (form: FormData) => {
+      const fields: Record<string, string> = {};
+      let file: File | null = null;
+      for (const [name, value] of form.entries()) {
+        if (typeof value === "string") fields[name] = value;
+        else file = value;
+      }
+      sent.push({
+        url: this.#url,
+        fields,
+        file,
+        headers: this.#headers,
+        respond: (status, body) => {
+          this.status = status;
+          this.responseText = JSON.stringify(body);
+          this.#fire("load");
+        },
+        fail: () => this.#fire("error"),
+      });
+    };
+  }
+  vi.stubGlobal("XMLHttpRequest", FakeXhr);
+  return sent;
 }

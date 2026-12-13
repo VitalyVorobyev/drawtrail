@@ -293,7 +293,7 @@ function WorkView({ work, detail, previous, next, moreComing, panelOpen, onToggl
   // Pictures dropped on a work become its next pages.
   const { add } = addPages;
   const dropping = useFileDrop(
-    useCallback((files: File[]) => void add(files), [add]),
+    useCallback((files: File[]) => add(files), [add]),
     detail !== undefined && !trashed && !busy && !readOnly,
   );
 

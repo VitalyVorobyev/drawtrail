@@ -1,39 +1,42 @@
-import { Check, Copy, FolderOpen, ImagePlus, RotateCw } from "lucide-react";
+import { FolderOpen, ImagePlus } from "lucide-react";
 import { useRef } from "react";
-import { Link } from "react-router";
 
-import { errorMessage } from "../../api/errors";
-import { cn } from "../../lib/cn";
 import { t } from "../../messages";
-import { paths } from "../../paths";
-import { Avatar } from "../../profile/Avatar";
+import { useOutbox } from "../../outbox/OutboxContext";
+import { UploadRow } from "../../outbox/UploadRow";
+import { countUploads } from "../../outbox/uploadQueue";
+import { ArtistChips } from "../../profile/ArtistChips";
 import { useProfile } from "../../profile/ProfileContext";
-import { Button, IconButton } from "../../ui/Button";
+import { Button } from "../../ui/Button";
 import { Sheet } from "../../ui/Sheet";
 import { IMPORT_ACCEPT, picturesOf } from "./files";
 import { useImport } from "./ImportContext";
-import { countUploads } from "./uploadQueue";
-import type { UploadItem } from "./uploadQueue";
 
 /** Whether this browser can hand over a whole folder from the picker. */
 const CAN_PICK_FOLDER = typeof HTMLInputElement !== "undefined" && "webkitdirectory" in HTMLInputElement.prototype;
 
 export function ImportSheet({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const { profiles } = useProfile();
-  const { items, artistId, setArtistId, addFiles, retry, clearFinished, removeCopies } = useImport();
+  const { items, artistId, setArtistId, addFiles, retry, remove, clearFinished, removeCopies } = useImport();
   const input = useRef<HTMLInputElement>(null);
   const counts = countUploads(items);
+  const { state } = useOutbox();
+  const held = items.filter((item) => item.status === "queued" && (item.error !== null || state.paused)).length;
 
   const summary =
     counts.total === 0
       ? null
-      : counts.active > 0
-        ? t("import.summary.active", { done: counts.done, total: counts.total })
-        : counts.failed > 0
-          ? t("import.summary.failed", { done: counts.done, failed: counts.failed })
-          : counts.duplicates > 0
-            ? t("import.summary.duplicates", { done: counts.done, duplicates: counts.duplicates })
-            : t("import.summary.done", { done: counts.done });
+      : held > 0
+        ? t("import.summary.held", { held })
+        : counts.active > 0
+          ? t("import.summary.active", { done: counts.done, total: counts.total })
+          : counts.failed > 0
+            ? t("import.summary.failed", { done: counts.done, failed: counts.failed })
+            : counts.duplicates > 0
+              ? t("import.summary.duplicates", { done: counts.done, duplicates: counts.duplicates })
+              : counts.existed > 0
+                ? t("import.summary.existed", { done: counts.done - counts.existed, existed: counts.existed })
+                : t("import.summary.done", { done: counts.done });
 
   return (
     <Sheet
@@ -57,32 +60,7 @@ export function ImportSheet({ open, onOpenChange }: { open: boolean; onOpenChang
       }
     >
       <div className="flex flex-col gap-5">
-        <fieldset>
-          <legend className="mb-2 text-small font-medium text-ink-muted">{t("import.artist")}</legend>
-          <div className="flex flex-wrap gap-2">
-            {profiles.map((profile) => (
-              <label
-                key={profile.id}
-                className={cn(
-                  "flex h-11 cursor-pointer items-center gap-2 rounded-pill border-2 py-1 pr-4 pl-1 font-display font-semibold",
-                  "has-[:focus-visible]:outline-3 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-accent",
-                  profile.id === artistId ? "border-accent bg-accent-soft" : "border-line hover:border-accent",
-                )}
-              >
-                <input
-                  type="radio"
-                  name="import-artist"
-                  value={profile.id}
-                  checked={profile.id === artistId}
-                  onChange={() => setArtistId(profile.id)}
-                  className="sr-only"
-                />
-                <Avatar name={profile.display_name} className="size-8" />
-                <span className="max-w-40 truncate">{profile.display_name}</span>
-              </label>
-            ))}
-          </div>
-        </fieldset>
+        <ArtistChips profiles={profiles} value={artistId} onChange={setArtistId} legend={t("import.artist")} name="import-artist" />
 
         <div>
           <input
@@ -127,7 +105,9 @@ export function ImportSheet({ open, onOpenChange }: { open: boolean; onOpenChang
                 key={item.id}
                 item={item}
                 onRetry={() => retry(item.id)}
+                onRemove={() => remove(item.id)}
                 onRemoveCopy={() => removeCopies(item.id)}
+                held={state.paused}
                 onNavigate={() => onOpenChange(false)}
               />
             ))}
@@ -136,19 +116,6 @@ export function ImportSheet({ open, onOpenChange }: { open: boolean; onOpenChang
       </div>
     </Sheet>
   );
-}
-
-function statusText(item: UploadItem): string {
-  switch (item.status) {
-    case "queued":
-      return t("import.status.queued");
-    case "uploading":
-      return t("import.status.uploading", { percent: Math.round(item.progress * 100) });
-    case "done":
-      return item.copyRemoved ? t("import.status.copyRemoved") : item.duplicate ? t("import.status.duplicate") : t("import.status.done");
-    case "failed":
-      return `${t("import.status.failed")}. ${errorMessage(item.error)}`;
-  }
 }
 
 /** A button that asks for a folder and hands back every file inside it. */
@@ -182,68 +149,5 @@ function FolderPick({ label, onFiles }: { label: string; onFiles: (files: File[]
         {label}
       </Button>
     </>
-  );
-}
-
-function UploadRow({
-  item,
-  onRetry,
-  onRemoveCopy,
-  onNavigate,
-}: {
-  item: UploadItem;
-  onRetry: () => void;
-  onRemoveCopy: () => void;
-  onNavigate: () => void;
-}) {
-  const failed = item.status === "failed";
-  const percent = Math.round(item.progress * 100);
-  const flagged = item.duplicate && !item.copyRemoved;
-  return (
-    <li
-      data-status={item.status}
-      data-duplicate={flagged || undefined}
-      className="flex items-center gap-3 border-t border-line py-2 first:border-t-0"
-    >
-      <div className="min-w-0 flex-1">
-        <p className="truncate font-medium">{item.name}</p>
-        <p className={cn("text-small", failed ? "text-danger" : "text-ink-muted")}>{statusText(item)}</p>
-        {item.status === "uploading" || item.status === "queued" ? (
-          <div
-            role="progressbar"
-            aria-label={item.name}
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={percent}
-            className="mt-1 h-1.5 overflow-hidden rounded-pill bg-paper-sunk"
-          >
-            <div className="h-full rounded-pill bg-accent transition-[width] duration-200" style={{ width: `${percent}%` }} />
-          </div>
-        ) : null}
-        {flagged && item.resultId ? (
-          <p className="mt-1 flex flex-wrap gap-x-4 text-small">
-            <Link
-              to={paths.work(item.resultId)}
-              onClick={onNavigate}
-              className="font-display font-semibold text-accent underline underline-offset-4"
-            >
-              {t("import.duplicates.look")}
-            </Link>
-            <button type="button" onClick={onRemoveCopy} className="font-display font-semibold text-accent underline underline-offset-4">
-              {t("import.duplicates.removeOne")}
-            </button>
-          </p>
-        ) : null}
-      </div>
-      {failed ? (
-        <IconButton label={`${t("common.retry")}: ${item.name}`} variant="soft" onClick={onRetry}>
-          <RotateCw size={18} />
-        </IconButton>
-      ) : flagged ? (
-        <Copy aria-hidden="true" className="mx-3 shrink-0 text-ink-muted" />
-      ) : item.status === "done" ? (
-        <Check aria-hidden="true" className="mx-3 shrink-0 text-ok" />
-      ) : null}
-    </li>
   );
 }

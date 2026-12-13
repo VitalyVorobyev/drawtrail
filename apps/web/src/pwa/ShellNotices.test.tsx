@@ -5,13 +5,14 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { setActingProfile } from "../api/client";
 import { INSTALL_HINT_KEY, PROFILE_KEY } from "../lib/storage";
 import { t } from "../messages";
-import { artist, parent, renderApp, replicaLibrary, stubLayoutWidth, stubServer } from "../test/harness";
+import { MemoryOutboxStore } from "../outbox/outboxStore";
+import { artist, detailOf, parent, renderApp, replicaLibrary, stubLayoutWidth, stubServer, stubUploads, work } from "../test/harness";
 import type { FakeServer } from "../test/harness";
 import { resetToasts } from "../ui/toast";
 import { FakeCache, fakeCacheStorage } from "./fakeCache";
 import { listenForInstallPrompt } from "./installHint";
 import { reportStatus, resetReachability } from "./reachability";
-import { SHARE_CACHE, stashFiles } from "./shareStash";
+import { LEGACY_SHARE_CACHE, shareRecords, stashFilesLegacy } from "./shareStash";
 
 let server: FakeServer;
 let restoreWidth: () => void;
@@ -46,46 +47,66 @@ function actAs(id: string) {
   setActingProfile(id);
 }
 
-/** Puts pictures where the service worker leaves a share, and returns the cache to look into. */
-async function shareWaiting(names: string[]): Promise<FakeCache> {
-  const cache = new FakeCache();
-  await stashFiles(
-    cache,
-    names.map((name, index) => new File([new Uint8Array([index + 1])], name, { type: "image/jpeg", lastModified: 1_700_000_000_000 })),
-    "batch",
-  );
-  vi.stubGlobal("caches", fakeCacheStorage({ [SHARE_CACHE]: cache }));
-  return cache;
+function sharedPicture(name: string, index = 0): File {
+  return new File([new Uint8Array([index + 1])], name, { type: "image/jpeg", lastModified: 1_700_000_000_000 });
 }
 
-test("shared pictures land in the import list under whoever is here", async () => {
-  actAs(artist.id);
+/** Puts pictures into the outbox the way the service worker does after a share. */
+async function shareWaiting(names: string[]): Promise<MemoryOutboxStore> {
+  const store = new MemoryOutboxStore(true);
+  for (const record of shareRecords(names.map((name, index) => sharedPicture(name, index)))) await store.put(record);
+  return store;
+}
+
+test("shared pictures wait in the outbox, show in the import list and go out as this device's artist", async () => {
+  actAs(parent.id);
   stubServer(server);
-  const cache = await shareWaiting(["IMG_1.jpg", "IMG_2.jpg"]);
-  renderApp("/?shared=2");
+  const uploads = stubUploads();
+  const outbox = await shareWaiting(["IMG_1.jpg", "IMG_2.jpg"]);
+  renderApp("/?shared=2", outbox);
 
   const sheet = await screen.findByRole("dialog", { name: t("import.title") });
   const rows = within(within(sheet).getByRole("list", { name: t("import.list") })).getAllByRole("listitem");
   expect(rows.map((row) => row.textContent)).toEqual([expect.stringContaining("IMG_1.jpg"), expect.stringContaining("IMG_2.jpg")]);
-  // Whose drawings: the acting profile, as for any import.
-  expect(within(sheet).getByRole<HTMLInputElement>("radio", { name: artist.display_name }).checked).toBe(true);
-  expect(cache.entries.size).toBe(0);
+
+  // Whose drawings: this device's artist (by default the first child), not the grown-up acting.
+  await waitFor(() => expect(uploads).toHaveLength(2));
+  expect(uploads.map((upload) => [upload.url, upload.fields, upload.file?.name])).toEqual([
+    ["/api/artworks", { artist_id: artist.id, on_duplicate: "skip" }, "IMG_1.jpg"],
+    ["/api/artworks", { artist_id: artist.id, on_duplicate: "skip" }, "IMG_2.jpg"],
+  ]);
+  for (const upload of uploads) upload.respond(201, detailOf(work(`new-${upload.file?.name ?? ""}`)));
+  await within(sheet).findByText(t("import.summary.done", { done: 2 }));
+  await waitFor(() => expect(outbox.records.size).toBe(0));
 });
 
 test('with nobody chosen on this device, the share waits for the answer to "who\'s here?"', async () => {
   stubServer(server);
-  const cache = await shareWaiting(["from-gallery.jpg"]);
-  renderApp("/?shared=1");
+  const uploads = stubUploads();
+  const outbox = await shareWaiting(["from-gallery.jpg"]);
+  renderApp("/?shared=1", outbox);
 
   expect(await screen.findByRole("heading", { name: t("profile.picker.title") })).toBeTruthy();
-  // Nothing was taken or sent while nobody is acting.
-  expect(cache.entries.size).toBe(1);
+  // Nothing was sent while nobody is acting.
+  expect(uploads).toHaveLength(0);
+  expect(outbox.records.size).toBe(1);
   expect(screen.queryByRole("dialog", { name: t("import.title") })).toBeNull();
 
   await userEvent.click(screen.getByRole("button", { name: new RegExp(`^${artist.display_name}`) }));
   const sheet = await screen.findByRole("dialog", { name: t("import.title") });
   expect(within(sheet).getByText("from-gallery.jpg")).toBeTruthy();
-  expect(within(sheet).getByRole<HTMLInputElement>("radio", { name: artist.display_name }).checked).toBe(true);
+  await waitFor(() => expect(uploads.map((upload) => upload.fields["artist_id"])).toEqual([artist.id]));
+});
+
+test("pictures an older version left in Cache Storage move into the outbox and go out", async () => {
+  actAs(artist.id);
+  stubServer(server);
+  const uploads = stubUploads();
+  const cache = new FakeCache();
+  await stashFilesLegacy(cache, [sharedPicture("old-share.jpg")], "batch");
+  vi.stubGlobal("caches", fakeCacheStorage({ [LEGACY_SHARE_CACHE]: cache }));
+  renderApp();
+  await waitFor(() => expect(uploads.map((upload) => upload.file?.name)).toEqual(["old-share.jpg"]));
   expect(cache.entries.size).toBe(0);
 });
 
@@ -100,10 +121,13 @@ test("a share that did not arrive is said once, and nothing opens", async () => 
 test("a read-only copy does not take shared pictures", async () => {
   actAs(artist.id);
   stubServer({ ...server, library: replicaLibrary });
-  await shareWaiting(["IMG_1.jpg"]);
-  renderApp("/?shared=1");
+  const uploads = stubUploads();
+  const outbox = await shareWaiting(["IMG_1.jpg"]);
+  renderApp("/?shared=1", outbox);
   expect(await screen.findByText(t("share.readOnly"))).toBeTruthy();
   expect(screen.queryByRole("dialog", { name: t("import.title") })).toBeNull();
+  await waitFor(() => expect(outbox.records.size).toBe(0));
+  expect(uploads).toHaveLength(0);
 });
 
 test("when the server stops answering, the shell says so and catches up when it is back", async () => {

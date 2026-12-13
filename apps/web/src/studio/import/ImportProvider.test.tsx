@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
@@ -6,14 +6,26 @@ import { afterEach, expect, test, vi } from "vitest";
 import { ApiError } from "../../api/errors";
 import { ALL_WORKS, queryKeys } from "../../api/queries";
 import type { ArtworkDetail } from "../../api/types";
+import { createQueryClient } from "../../App";
 import { t } from "../../messages";
+import { OutboxProvider } from "../../outbox/OutboxProvider";
+import { MemoryOutboxStore } from "../../outbox/outboxStore";
+import type { SendFn, SendRequest } from "../../outbox/uploadQueue";
 import { ProfileContext } from "../../profile/ProfileContext";
 import { artist, detailOf, parent, work } from "../../test/harness";
 import { Toaster } from "../../ui/Toaster";
 import { resetToasts } from "../../ui/toast";
 import { useImport } from "./ImportContext";
 import { ImportProvider } from "./ImportProvider";
-import type { UploadFn } from "./uploadQueue";
+
+/** The old shape of a test upload: one file for one artist, answered with the new work. */
+type UploadFn = (file: File, artistId: string) => Promise<ArtworkDetail>;
+const sendWith =
+  (upload: UploadFn): SendFn =>
+  async ({ file, target }: SendRequest) => ({
+    status: 201,
+    detail: await upload(file, target.kind === "work" ? target.artistId : ""),
+  });
 
 afterEach(resetToasts);
 
@@ -26,15 +38,27 @@ function OpenButton() {
   );
 }
 
-function renderImport(upload: UploadFn<ArtworkDetail>) {
-  const client = new QueryClient();
+function renderImport(upload: UploadFn, deviceArtistId = artist.id) {
+  const client = createQueryClient();
+  client.setQueryData(queryKeys.library, { id: "library-1", name: "DrawTrail", role: "primary", replica: null });
   client.setQueryData(queryKeys.wall(ALL_WORKS), { pages: [{ items: [work("old")], next_cursor: null }], pageParams: [null] });
   render(
     <QueryClientProvider client={client}>
-      <ProfileContext value={{ profiles: [parent, artist], acting: artist, choose: () => {}, openPicker: () => {} }}>
-        <ImportProvider upload={upload}>
-          <OpenButton />
-        </ImportProvider>
+      <ProfileContext
+        value={{
+          profiles: [parent, artist],
+          acting: parent,
+          choose: () => {},
+          openPicker: () => {},
+          deviceArtistId,
+          setDeviceArtist: () => {},
+        }}
+      >
+        <OutboxProvider store={new MemoryOutboxStore(true)} send={sendWith(upload)}>
+          <ImportProvider>
+            <OpenButton />
+          </ImportProvider>
+        </OutboxProvider>
         <Toaster />
       </ProfileContext>
     </QueryClientProvider>,
@@ -45,7 +69,7 @@ function renderImport(upload: UploadFn<ArtworkDetail>) {
 const picture = (name: string) => new File(["synthetic"], name, { type: "image/png" });
 
 test("uploads the chosen files for the chosen artist and puts them on the wall", async () => {
-  const upload = vi.fn<UploadFn<ArtworkDetail>>((file) => Promise.resolve(detailOf(work(`new-${file.name}`))));
+  const upload = vi.fn<UploadFn>((file) => Promise.resolve(detailOf(work(`new-${file.name}`))));
   const client = renderImport(upload);
 
   await userEvent.click(screen.getByRole("button", { name: "open" }));
@@ -65,7 +89,7 @@ test("uploads the chosen files for the chosen artist and puts them on the wall",
 
 test("a file that fails is reported with its reason and can be retried; the rest go through", async () => {
   let attempts = 0;
-  const upload = vi.fn<UploadFn<ArtworkDetail>>((file) => {
+  const upload = vi.fn<UploadFn>((file) => {
     if (file.name === "notes.txt") {
       attempts += 1;
       if (attempts === 1) return Promise.reject(new ApiError(415, "unsupported_media_type", "file"));
@@ -93,7 +117,7 @@ test("a file that fails is reported with its reason and can be retried; the rest
 
 test("when the list is closed, a toast says how the batch went", async () => {
   let release: (detail: ArtworkDetail) => void = () => {};
-  const upload: UploadFn<ArtworkDetail> = () =>
+  const upload: UploadFn = () =>
     new Promise((resolve) => {
       release = resolve;
     });
@@ -107,4 +131,54 @@ test("when the list is closed, a toast says how the batch went", async () => {
 
   release(detailOf(work("new-one")));
   expect(await screen.findByText(t("import.toast.done", { done: 1 }))).toBeTruthy();
+});
+
+test("starts as this device's artist, whoever is acting, and goes back to it after a one-off choice", async () => {
+  const upload = vi.fn<UploadFn>((file) => Promise.resolve(detailOf(work(`new-${file.name}`))));
+  renderImport(upload, artist.id);
+
+  await userEvent.click(screen.getByRole("button", { name: "open" }));
+  let sheet = await screen.findByRole("dialog", { name: t("import.title") });
+  expect(within(sheet).getByRole<HTMLInputElement>("radio", { name: artist.display_name }).checked).toBe(true);
+  await userEvent.click(within(sheet).getByRole("radio", { name: parent.display_name }));
+  await userEvent.click(within(sheet).getByRole("button", { name: t("import.done") }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+  await userEvent.click(screen.getByRole("button", { name: "open" }));
+  sheet = await screen.findByRole("dialog", { name: t("import.title") });
+  expect(within(sheet).getByRole<HTMLInputElement>("radio", { name: artist.display_name }).checked).toBe(true);
+  await userEvent.upload(within(sheet).getByLabelText(t("import.choose"), { selector: "input" }), [picture("one.png")]);
+  await within(sheet).findByText(t("import.summary.done", { done: 1 }));
+  expect(upload.mock.calls.map(([, artistId]) => artistId)).toEqual([artist.id]);
+});
+
+test("a picture the studio already had is said so, and nothing is offered to remove", async () => {
+  const send: SendFn = ({ file }) => Promise.resolve({ status: 200, detail: detailOf(work(`old-${file.name}`)) });
+  const client = createQueryClient();
+  client.setQueryData(queryKeys.library, { id: "library-1", name: "DrawTrail", role: "primary", replica: null });
+  render(
+    <QueryClientProvider client={client}>
+      <ProfileContext
+        value={{
+          profiles: [parent, artist],
+          acting: parent,
+          choose: () => {},
+          openPicker: () => {},
+          deviceArtistId: artist.id,
+          setDeviceArtist: () => {},
+        }}
+      >
+        <OutboxProvider store={new MemoryOutboxStore(true)} send={send}>
+          <ImportProvider>
+            <OpenButton />
+          </ImportProvider>
+        </OutboxProvider>
+      </ProfileContext>
+    </QueryClientProvider>,
+  );
+  await userEvent.click(screen.getByRole("button", { name: "open" }));
+  const sheet = await screen.findByRole("dialog", { name: t("import.title") });
+  await userEvent.upload(within(sheet).getByLabelText(t("import.choose"), { selector: "input" }), [picture("again.png")]);
+  expect(await within(sheet).findByText(t("import.status.existed"))).toBeTruthy();
+  expect(within(sheet).queryByRole("button", { name: t("import.duplicates.removeAll") })).toBeNull();
 });

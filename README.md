@@ -18,7 +18,9 @@ Tags are the family's way of grouping, flat and free-form. Drawings are selected
 
 The app is the Studio with its tags for now: Worlds and Exhibitions are on hold, to be designed from real use ([docs/PRODUCT.md](docs/PRODUCT.md)), and any other address leads back to the wall.
 
-The app installs on a phone or tablet from the browser ([ADR 0013](docs/adr/0013-installable-web-app.md)): a home-screen icon, its own window, a "Photograph" shortcut, and on Android "Share → DrawTrail" from the gallery into the ordinary import list. A service worker keeps the app's own files on the device, so it opens at once and says so itself when the home server is out of reach; it never stores the library, and a new version announces itself with a Reload button.
+The app installs on a phone or tablet from the browser ([ADR 0013](docs/adr/0013-installable-web-app.md)): a home-screen icon, its own window, a "Photograph" shortcut, and on Android "Share → DrawTrail" from the gallery. A service worker keeps the app's own files on the device, so it opens at once and says so itself when the home server is out of reach; it never stores the library, and a new version announces itself with a Reload button.
+
+Adding pictures does not need the home computer to be awake. Every photo, picked file, shared picture and added page goes into an outbox on the device (IndexedDB) before anything is sent, and leaves it only when the studio has it; one engine sends them a few at a time, the pages of a work in order, tries again by itself when the studio answers again, and keeps what the studio refused in a list until it is retried or removed. New works are sent with `on_duplicate=skip`, so a picture sent twice (its answer lost) does not become a copy. A device that has been set up once opens from its own copy of the profiles while the studio is asleep, so the camera works then too; a quiet "3 waiting to be sent" in the shell opens the list. "Set up this device" (in the profile menu) chooses whose drawings the device adds (the camera, the import and shares alike), explains installing it, and gives the iPhone and iPad a Shortcut for sharing photos from the gallery straight to the studio.
 
 Recording in the page, the camera, the long press and the other touch gestures, and everything about the installed app (Android Chrome, iOS Safari, the share sheet, Tailscale's HTTPS) have been tried in desktop browsers only (touch emulated), not yet on the family's phones and iPad: [first run on each device](docs/DEPLOYMENT.md#first-run-on-each-device). Next: [docs/BACKLOG.md](docs/BACKLOG.md).
 
@@ -42,11 +44,12 @@ Recording in the page, the camera, the long press and the other touch gestures, 
 apps/web                  React web app
   public/                 manifest and icons of the installable app (icons drawn by scripts/make-icons.mjs)
   src/sw, src/pwa         service worker; install hint, shared pictures, "can't reach the studio", updates (ADR 0013)
+  src/outbox              pictures waiting on the device (IndexedDB) and the one upload engine that sends them
   src/styles/tokens.css   design tokens: the only file with raw colours
   src/messages.ts         every user-facing string (ADR 0011)
   src/api                 typed fetch wrapper, queries, generated contract
   src/ui                  own primitives: Button, Sheet, Toaster, EmptyState, fields
-  src/shell, src/profile  app frame, navigation, replica banner; who is acting, PINs
+  src/shell, src/profile  app frame, navigation, replica banner, "Set up this device"; who is acting, PINs, the device's artist
   src/studio              the wall, its filters and select mode, capture, import, trash
   src/tags                the Tags page, the bulk tag sheet, managing a tag
   src/viewer              the artwork page: the stage and its frame

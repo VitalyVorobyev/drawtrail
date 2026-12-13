@@ -4,6 +4,8 @@ import type { MessageKey } from "../messages";
 /** Codes the client itself produces, next to the server's. */
 export const NETWORK_ERROR = "network";
 export const CANCELLED = "cancelled";
+/** An upload that stopped moving and was given up on. */
+export const TIMEOUT = "timeout";
 
 /** A failed API call: the server's stable `code` (ADR 0011), never prose. */
 export class ApiError extends Error {

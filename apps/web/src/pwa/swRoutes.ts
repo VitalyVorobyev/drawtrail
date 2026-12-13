@@ -2,13 +2,13 @@
  * What the service worker does with a request. Kept apart from the worker so it can be tested:
  * the rule that matters is what it leaves alone.
  *
- * - `share`: a share from another app (see shareStash.ts).
+ * - `share`: a share from another app: its pictures go into the outbox (see shareStash.ts).
  * - `shell`: opening the app at any of its addresses: answered with the stored `index.html`, so
  *   the app opens at once and can say for itself when the server is out of reach.
  * - `precache`: a file of the app's build, stored when this version was installed.
  * - `network`: everything else goes to the server untouched. The API and the media are never
  *   stored by the worker: the server is the source of truth, and HTTP caching already covers
- *   the immutable media.
+ *   the immutable media. Uploads waiting in the outbox are sent by the page, not the worker.
  */
 import { SHARE_TARGET_PATH } from "./shareStash";
 

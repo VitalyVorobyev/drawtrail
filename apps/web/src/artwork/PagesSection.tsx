@@ -1,15 +1,15 @@
-import { useQueryClient } from "@tanstack/react-query";
 import { ArrowDown, ArrowUp, Crop, GripVertical, ImagePlus, Star, Trash2 } from "lucide-react";
-import { useId, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 
 import { errorMessage } from "../api/errors";
-import { applyDetail, useArtworkWrite } from "../api/queries";
+import { useArtworkWrite } from "../api/queries";
 import { deletePage, patchArtwork, patchPage, reorderPages } from "../api/studio";
 import type { ArtworkDetail } from "../api/types";
-import { uploadPage } from "../api/upload";
 import { cn } from "../lib/cn";
 import { dropIndex, moveItem, sameOrder } from "../lib/reorder";
 import { t } from "../messages";
+import { useOutbox } from "../outbox/OutboxContext";
+import { useProfile } from "../profile/ProfileContext";
 import { IMPORT_ACCEPT } from "../studio/import/files";
 import { IconButton } from "../ui/Button";
 import { CommitField } from "../ui/Field";
@@ -17,30 +17,53 @@ import { FilePick } from "../ui/FilePick";
 import { Spinner } from "../ui/Spinner";
 import { showToast } from "../ui/toast";
 
-/** Adds files as pages at the end of a work, one after another so they keep their order. */
+/**
+ * Adds files as pages at the end of a work, through the outbox: kept on the device, sent one after
+ * another so they keep their order, and tried again by themselves if the studio does not answer.
+ */
 export function useAddPages(artworkId: string) {
-  const client = useQueryClient();
-  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
+  const { engine, state } = useOutbox();
+  const { acting } = useProfile();
+  const [batch, setBatch] = useState<readonly string[]>([]);
 
-  const add = async (files: readonly File[]) => {
-    if (files.length === 0 || progress) return;
-    setProgress({ done: 0, total: files.length });
-    let failed: unknown = null;
-    let done = 0;
-    for (const file of files) {
-      try {
-        applyDetail(client, await uploadPage(artworkId, file));
-        done += 1;
-        setProgress({ done, total: files.length });
-      } catch (error) {
-        failed = error;
+  const items = state.items.filter((item) => batch.includes(item.id));
+  const done = items.filter((item) => item.status === "done").length;
+  const held = items.filter((item) => item.status === "queued" && (item.error !== null || state.paused)).length;
+
+  // When the batch has landed (or been refused, or removed by hand), say how it went once and let the next one start.
+  useEffect(() => {
+    if (batch.length === 0) return;
+    return engine.subscribe(() => {
+      const mine = engine.getSnapshot().items.filter((item) => batch.includes(item.id));
+      if (!mine.every((item) => item.status === "done" || item.status === "failed")) return;
+      const landed = mine.filter((item) => item.status === "done").length;
+      const firstFailure = mine.find((item) => item.status === "failed");
+      if (firstFailure) {
+        showToast({
+          tone: "danger",
+          message: `${t("pages.addFailed", { done: landed, total: batch.length })} ${errorMessage(firstFailure.error)}`,
+        });
+      } else {
+        showToast({ tone: "ok", message: t("pages.added", { done: landed }) });
       }
-    }
-    setProgress(null);
-    if (failed) showToast({ tone: "danger", message: `${t("pages.addFailed", { done, total: files.length })} ${errorMessage(failed)}` });
-    else showToast({ tone: "ok", message: t("pages.added", { done }) });
-  };
+      setBatch([]);
+    });
+  }, [engine, batch]);
 
+  const add = useCallback(
+    (files: readonly File[]) => {
+      if (files.length === 0) return;
+      const { ids } = engine.enqueue(
+        files,
+        { kind: "page", artworkId, workItemId: null, label: null },
+        { source: "pages", actingId: acting.id },
+      );
+      setBatch((current) => [...current, ...ids]);
+    },
+    [engine, artworkId, acting.id],
+  );
+
+  const progress = batch.length > 0 ? { done, total: batch.length, held } : null;
   return { add, progress };
 }
 
@@ -85,16 +108,23 @@ export function PagesSection({ detail, currentPageId, onSelect, onStraighten, ad
         </h2>
         {addPages.progress ? (
           <span role="status" className="flex items-center gap-2 text-small text-ink-muted">
-            <Spinner /> {t("pages.adding", addPages.progress)}
+            {addPages.progress.held > 0 ? (
+              t("pages.held", { held: addPages.progress.held })
+            ) : (
+              <>
+                <Spinner /> {t("pages.adding", addPages.progress)}
+              </>
+            )}
           </span>
-        ) : readOnly ? null : (
+        ) : null}
+        {readOnly || (addPages.progress && addPages.progress.held === 0) ? null : (
           <FilePick
             size="sm"
             multiple
             accept={IMPORT_ACCEPT}
             icon={<ImagePlus size={16} />}
             label={t("pages.add")}
-            onFiles={(files) => void addPages.add(files)}
+            onFiles={(files) => addPages.add(files)}
           />
         )}
       </div>

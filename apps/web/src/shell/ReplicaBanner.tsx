@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Copy, RefreshCw } from "lucide-react";
+import { Copy, ExternalLink, RefreshCw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { errorMessage } from "../api/errors";
@@ -82,7 +82,16 @@ export function ReplicaBanner({ onStage = false }: { onStage?: boolean }) {
           className={status.last_sync_status === "failed" && !status.in_progress ? (onStage ? "font-semibold" : "text-danger") : undefined}
         >
           {syncLine(status)}
-        </span>
+        </span>{" "}
+        {/^https?:\/\//i.test(status.primary_url) ? (
+          <a
+            href={status.primary_url}
+            className="inline-flex items-center gap-1 font-display font-semibold whitespace-nowrap underline underline-offset-4"
+          >
+            {t("replica.openLive")}
+            <ExternalLink size={14} aria-hidden="true" />
+          </a>
+        ) : null}
       </p>
       <button
         type="button"
