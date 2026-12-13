@@ -52,7 +52,7 @@ export function TagInput({ labels, known, onChange, readOnly = false }: TagInput
           {labels.map((label) => (
             <li
               key={label}
-              className="flex h-9 items-center gap-1.5 rounded-pill bg-accent-soft pl-3 font-display text-small font-semibold text-ink"
+              className="flex h-9 items-center gap-1.5 rounded-pill bg-accent-soft pl-3 pointer-coarse:h-11 font-display text-small font-semibold text-ink"
             >
               <TagDot color={colorOf(label)} />
               <span className="max-w-48 truncate">{label}</span>
@@ -63,7 +63,7 @@ export function TagInput({ labels, known, onChange, readOnly = false }: TagInput
                   type="button"
                   aria-label={t("tags.remove", { tag: label })}
                   onClick={() => onChange(labels.filter((existing) => existing !== label))}
-                  className="-ml-1 grid size-9 place-items-center rounded-pill text-ink-muted hover:text-ink"
+                  className="-ml-1 grid size-9 place-items-center rounded-pill text-ink-muted hover:text-ink pointer-coarse:size-11"
                 >
                   <X size={16} aria-hidden="true" />
                 </button>
@@ -109,7 +109,7 @@ export function TagInput({ labels, known, onChange, readOnly = false }: TagInput
                 // Keep the field from blurring (and adding half-typed text) before the tap lands.
                 onPointerDown={(event) => event.preventDefault()}
                 onClick={() => add(tag.label)}
-                className="flex h-9 items-center gap-1.5 rounded-pill border-2 border-dashed border-line px-3 font-display text-small font-semibold text-ink-muted hover:border-accent hover:text-ink"
+                className="flex h-9 items-center gap-1.5 rounded-pill pointer-coarse:h-11 border-2 border-dashed border-line px-3 font-display text-small font-semibold text-ink-muted hover:border-accent hover:text-ink"
               >
                 <TagDot color={tag.color} />
                 <span>

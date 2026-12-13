@@ -19,7 +19,7 @@ function monthNames(locale = "en-GB"): string[] {
   return Array.from({ length: 12 }, (_, index) => format.format(Date.UTC(2024, index, 1)));
 }
 
-const chipClass = "h-9 rounded-pill border-2 px-3 font-display text-small font-semibold transition-colors";
+const chipClass = "h-9 pointer-coarse:h-11 rounded-pill border-2 px-3 font-display text-small font-semibold transition-colors";
 
 /**
  * When a work was made, as loosely as it is remembered (ADR 0009). Only the year is needed for a

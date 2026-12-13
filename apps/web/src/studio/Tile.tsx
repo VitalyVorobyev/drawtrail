@@ -33,7 +33,7 @@ export interface TileProps {
 }
 
 const frame =
-  "group relative block size-full overflow-hidden rounded-sheet bg-paper-sunk outline-offset-2 hover:outline-3 hover:outline-accent";
+  "group relative block size-full overflow-hidden rounded-sheet bg-paper-sunk outline-offset-2 hover:outline-3 hover:outline-accent focus-visible:z-10 focus-visible:outline-4 focus-visible:-outline-offset-4 focus-visible:outline-accent";
 // A long press belongs to the app: no text selection, no link preview from the system.
 const pressable = "select-none [-webkit-touch-callout:none]";
 

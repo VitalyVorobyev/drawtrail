@@ -63,14 +63,14 @@ The queue, "Set up this device", the device's artist and the links between the l
 |---|---|---|
 | M1-34 | The outbox's storage on iOS: how many full-resolution photos the home-screen app keeps before it says they are not kept, whether `navigator.storage.persist()` is granted there, and whether a week unused clears what waits | Measured on the iPhone and noted in ADR 0014; if the limit is within reach of a normal capture session, the app warns before it is reached |
 
-## 4. UI pass on phones
+## 4. UI on phones
+
+The pass (16 px fields, focus, safe areas, the details sheet, one Banner, lazy viewer) is done and checked in emulated WebKit only; the real iPhone is part of M1-17.
 
 | ID | Goal | Done when |
 |---|---|---|
-| M1-31 | Inputs and text areas are at least 16 px, so iOS does not zoom the page when one is focused | No field on the phone makes the page zoom |
-| M1-32 | The details panel is simplified for a small screen: the few things people use first, the rest one tap away | On the iPhone the panel fits without hunting; nothing is removed from the desktop |
-| M1-18 | Safe-area insets in the viewer and the correction editor: their top bars do not yet keep clear of a notch in landscape (the shell and the capture screens do) | On the iPhone held sideways, no control of the viewer or the editor sits under the notch or the home indicator |
 | M1-21 | Tags on the real devices: long press to select on the phone and the iPad (iOS Safari has its own long-press behaviour for links and images), the tag sheet with the on-screen keyboard open, the filter bar on the phone | A batch has been tagged on the iPad without a workaround; what was awkward is fixed or written down |
+| M1-35 | The wall has no character: a plain justified grid. Three directions are mocked up (paper-like sheets with uneven rhythm; season and year dividers from approximate dates; a large newest lead tile). **Waiting for the owner's choice**; nothing built | One direction chosen and built on the wall, with unknown dates and the select mode still working; no counts, streaks or scores |
 
 ## 5. Phones: first run
 

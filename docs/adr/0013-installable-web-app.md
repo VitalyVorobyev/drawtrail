@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-11-29
+- Amended: the list of stored files leaves out the fonts' non-Latin ranges (`pwa/precache.ts`); they load from the server on demand. The viewer and the correction editor are separate chunks, all stored
 - Amended by 0014: shared and captured files wait in an IndexedDB upload queue, not in Cache Storage; the app starts from a cached profile list; iOS gets a Shortcut in the share sheet
 - Builds on: 0001 (web client), 0007 (HTTPS through Tailscale)
 

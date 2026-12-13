@@ -14,7 +14,7 @@ import { tagKey } from "../tags/tagLogic";
 import { Segmented } from "../ui/Field";
 
 const selectClass =
-  "h-11 max-w-44 shrink-0 rounded-control border-2 border-line bg-paper px-2 font-display text-small font-semibold text-ink focus:border-accent";
+  "h-11 max-w-44 shrink-0 rounded-control border-2 border-line bg-paper px-2 font-display text-body font-semibold text-ink focus:border-accent";
 
 const toggleClass =
   "flex h-11 shrink-0 items-center gap-2 rounded-control border-2 px-3 font-display text-small font-semibold whitespace-nowrap transition-colors";
@@ -169,7 +169,7 @@ export function WallFilterBar({ filters, onChange, selecting = false, onSelect }
                 type="button"
                 aria-label={t("filters.tag.clear", { tag: label })}
                 onClick={() => onChange({ tags: filters.tags.filter((other) => tagKey(other) !== tagKey(label)) })}
-                className="grid size-10 place-items-center rounded-control text-ink-muted hover:text-ink"
+                className="grid size-11 place-items-center rounded-control text-ink-muted hover:text-ink"
               >
                 <X size={16} aria-hidden="true" />
               </button>

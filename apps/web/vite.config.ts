@@ -7,6 +7,8 @@ import react from "@vitejs/plugin-react";
 import { build, defineConfig } from "vite";
 import type { Plugin } from "vite";
 
+import { isPrecached } from "./src/pwa/precache.ts";
+
 // The Rust server owns /api; in development Vite proxies to it.
 const SERVER = process.env["DRAWTRAIL_SERVER"] ?? "http://127.0.0.1:4780";
 
@@ -40,11 +42,13 @@ function serviceWorker(): Plugin {
         .filter((path) => relative(outDir, path) !== SERVICE_WORKER)
         .sort();
       const hash = createHash("sha256");
-      const precache = files.map((path) => {
+      const precache: string[] = [];
+      for (const path of files) {
         const url = `/${relative(outDir, path).split(sep).join("/")}`;
+        // The version covers every file, stored or not: any change to the build installs a new worker.
         hash.update(url).update(readFileSync(path));
-        return url;
-      });
+        if (isPrecached(url)) precache.push(url);
+      }
       await build({
         configFile: false,
         root,

@@ -34,7 +34,7 @@ export function Button({ variant = "soft", size = "md", icon, className, childre
       className={cn(
         base,
         variants[variant],
-        size === "md" ? "h-11 rounded-control px-4 text-body" : "h-9 rounded-control px-3 text-small",
+        size === "md" ? "h-11 rounded-control px-4 text-body" : "h-9 rounded-control px-3 text-small pointer-coarse:h-11",
         className,
       )}
       {...rest}

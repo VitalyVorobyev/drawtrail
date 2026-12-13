@@ -33,7 +33,7 @@ export function Toaster() {
             {toast.action ? (
               <button
                 type="button"
-                className="h-9 shrink-0 rounded-control px-3 font-display font-semibold text-accent hover:bg-accent-soft"
+                className="h-9 shrink-0 rounded-control px-3 pointer-coarse:h-11 font-display font-semibold text-accent hover:bg-accent-soft"
                 onClick={() => {
                   toast.action?.run();
                   dismissToast(toast.id);
@@ -45,7 +45,7 @@ export function Toaster() {
             <button
               type="button"
               aria-label={t("common.close")}
-              className="grid size-9 shrink-0 place-items-center rounded-pill text-ink-muted hover:bg-paper-sunk hover:text-ink"
+              className="grid size-9 pointer-coarse:size-11 shrink-0 place-items-center rounded-pill text-ink-muted hover:bg-paper-sunk hover:text-ink"
               onClick={() => dismissToast(toast.id)}
             >
               <X size={18} aria-hidden="true" />

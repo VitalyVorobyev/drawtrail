@@ -32,7 +32,10 @@ export function AppShell() {
     // The page reaches under notches (`viewport-fit=cover`); the frame keeps clear of them.
     <div className="min-h-dvh pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]">
       <header className="sticky top-0 z-20 box-content flex h-(--bar-height) items-center gap-1 bg-paper/92 px-3 pt-[env(safe-area-inset-top)] backdrop-blur-md sm:px-4">
-        <Link to={paths.studio} className="rounded-control px-1 font-display text-title font-extrabold tracking-tight">
+        <Link
+          to={paths.studio}
+          className="flex h-11 items-center rounded-control px-1 font-display text-title font-extrabold tracking-tight"
+        >
           {t("app.name")}
         </Link>
         <nav aria-label={t("nav.label")} className="ml-1 flex items-center sm:ml-3">

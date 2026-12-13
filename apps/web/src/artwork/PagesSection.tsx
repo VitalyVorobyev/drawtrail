@@ -192,14 +192,14 @@ export function PagesSection({ detail, currentPageId, onSelect, onStraighten, ad
                   maxLength={100}
                   value={page.label ?? ""}
                   onCommit={(text) => label.mutate({ pageId: page.id, text })}
-                  inputClassName="h-9! border-transparent! bg-transparent! px-2! hover:border-line! focus:border-accent!"
+                  inputClassName="h-9! pointer-coarse:h-11! border-transparent! bg-transparent! px-2! hover:border-line! focus:border-accent!"
                 />
                 <div className="flex items-center">
                   {pages.length > 1 ? (
                     <>
                       <IconButton
                         label={t("pages.moveEarlier", { name })}
-                        className="size-9!"
+                        className="size-9! pointer-coarse:size-11!"
                         disabled={index === 0}
                         onClick={() => move(index, index - 1)}
                       >
@@ -207,7 +207,7 @@ export function PagesSection({ detail, currentPageId, onSelect, onStraighten, ad
                       </IconButton>
                       <IconButton
                         label={t("pages.moveLater", { name })}
-                        className="size-9!"
+                        className="size-9! pointer-coarse:size-11!"
                         disabled={index === pages.length - 1}
                         onClick={() => move(index, index + 1)}
                       >
@@ -216,20 +216,24 @@ export function PagesSection({ detail, currentPageId, onSelect, onStraighten, ad
                       <IconButton
                         label={isCover ? t("pages.isCover", { name }) : t("pages.makeCover", { name })}
                         aria-pressed={isCover}
-                        className={cn("size-9!", isCover && "text-accent!")}
+                        className={cn("size-9! pointer-coarse:size-11!", isCover && "text-accent!")}
                         onClick={() => !isCover && cover.mutate(page.id)}
                       >
                         <Star size={16} fill={isCover ? "currentColor" : "none"} />
                       </IconButton>
                     </>
                   ) : null}
-                  <IconButton label={t("pages.straighten", { name })} className="size-9!" onClick={() => onStraighten(page.id)}>
+                  <IconButton
+                    label={t("pages.straighten", { name })}
+                    className="size-9! pointer-coarse:size-11!"
+                    onClick={() => onStraighten(page.id)}
+                  >
                     <Crop size={16} />
                   </IconButton>
                   {pages.length > 1 ? (
                     <IconButton
                       label={t("pages.delete", { name })}
-                      className="size-9!"
+                      className="size-9! pointer-coarse:size-11!"
                       disabled={remove.isPending}
                       onClick={() => remove.mutate(page.id)}
                     >

@@ -30,7 +30,9 @@ export function ArtistChips({ profiles, value, onChange, legend, hideLegend = fa
               className={cn(
                 "flex shrink-0 cursor-pointer items-center gap-2 rounded-pill border-2 py-1 pl-1 font-display font-semibold",
                 "has-[:focus-visible]:outline-3 has-[:focus-visible]:outline-offset-2",
-                stage ? "h-10 pr-3 text-small has-[:focus-visible]:outline-stage-ink" : "h-11 pr-4 has-[:focus-visible]:outline-accent",
+                stage
+                  ? "h-10 pointer-coarse:h-11 pr-3 text-small has-[:focus-visible]:outline-stage-ink"
+                  : "h-11 pr-4 has-[:focus-visible]:outline-accent",
                 stage
                   ? checked
                     ? "border-stage-ink bg-stage"
