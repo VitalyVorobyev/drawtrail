@@ -4,7 +4,7 @@
 
 DrawTrail is a young artist's studio, backed by a private family archive. It keeps photographed paper drawings and digital artwork, the artist's own stories about them, and the tags the family sorts them with.
 
-It runs on one computer at home. No account, no cloud, no internet needed.
+It runs on one computer at home, the parent's MacBook; the family's other devices reach it over a private Tailscale address. No account, no cloud.
 
 The first and only customer is the developer's own family. Working name; not legally cleared.
 
@@ -12,7 +12,7 @@ The first and only customer is the developer's own family. Working name; not leg
 
 Milestones M0 and M1 in progress. The server works: library directory and database, content-addressed media store, thumbnails and previews, and the JSON API of the Studio (details, pages, corrections, favourites, tags, stories, comments, trash, profiles). It exports and restores the library, checks its integrity, runs as a read-only replica of another server, and installs as a service on a Mac ([docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)). It serves the built web app.
 
-The web app is the Studio: the wall (a virtualised grid of every work) with sorting by date added or date made and filters for favourites, artist, any number of tags at once and "without tags", all kept in the address; capture from a phone's camera with a quick review; import of files and folders with duplicates flagged; and a page for each work with the drawing on a zoomable stage and, beside it, title, approximate date, medium, state, tags, the artist's story in words or as a recording, comments, pages, and the project file and time-lapse. Photos are straightened and cropped with four corners; the original is kept. There is a trash with undo, profiles with an optional PIN for grown-ups, a light and a dark look, and on a replica a banner with the state of the copy and no way to change anything.
+The web app is the Studio: the wall (a virtualised grid of every work) with sorting by date added or date made and filters for favourites, artist, any number of tags at once and "without tags", all kept in the address; capture from a phone's camera with a quick review; import of files and folders with duplicates flagged; and a page for each work with the drawing on a zoomable stage and, beside it, title, approximate date, medium, state, tags, the artist's story in words or as a recording, comments, pages, and the project file and time-lapse. Photos are straightened and cropped with four corners; the original is kept. There is a trash with undo, profiles with an optional PIN for grown-ups, a light and a dark look, and, on a read-only copy, a banner with the state of the copy and no way to change anything.
 
 Tags are the family's way of grouping, flat and free-form. Drawings are selected on the wall (a Select button, a long press, Shift for a range) and tagged together in a sheet that shows each tag as on all, on some or on none of them; the selection can also go to the trash, with undo. The wall can be grouped by tag, a section per tag under a heading that stays in sight. A Tags page shows every tag as a card with its cover, colour and number of drawings, opens the wall narrowed to a tag, and is where a tag is renamed, coloured, given a cover, merged into another or deleted (the drawings always stay).
 
@@ -22,6 +22,8 @@ The app installs on a phone or tablet from the browser ([ADR 0013](docs/adr/0013
 
 Adding pictures does not need the home computer to be awake. Every photo, picked file, shared picture and added page goes into an outbox on the device (IndexedDB) before anything is sent, and leaves it only when the studio has it; one engine sends them a few at a time, the pages of a work in order, tries again by itself when the studio answers again, and keeps what the studio refused in a list until it is retried or removed. New works are sent with `on_duplicate=skip`, so a picture sent twice (its answer lost) does not become a copy. A device that has been set up once opens from its own copy of the profiles while the studio is asleep, so the camera works then too; a quiet "3 waiting to be sent" in the shell opens the list. "Set up this device" (in the profile menu) chooses whose drawings the device adds (the camera, the import and shares alike), explains installing it, and gives the iPhone and iPad a Shortcut for sharing photos from the gallery straight to the studio.
 
+The plan ([ADR 0014](docs/adr/0014-macbook-primary-and-device-queue.md)): the parent's MacBook is the primary, the Mac mini edits through it as an installed desktop app and keeps a read-only copy, and the phones use the installed app. The server side of safe retries is built (`on_duplicate=skip`, a Host allow-list and an `Origin` check, replica pulls only on change, a request log). Next, in this order ([docs/BACKLOG.md](docs/BACKLOG.md)): the first installation on the MacBook; an upload queue on the device, a device setup page and an iOS Shortcut for the Photos share sheet; a pass over the UI on phones; the phones checklist; the Mac mini.
+
 Recording in the page, the camera, the long press and the other touch gestures, and everything about the installed app (Android Chrome, iOS Safari, the share sheet, Tailscale's HTTPS) have been tried in desktop browsers only (touch emulated), not yet on the family's phones and iPad: [first run on each device](docs/DEPLOYMENT.md#first-run-on-each-device). Next: [docs/BACKLOG.md](docs/BACKLOG.md).
 
 ## Documents
@@ -29,12 +31,10 @@ Recording in the page, the camera, the long press and the other touch gestures, 
 | Document | Contents |
 |---|---|
 | [docs/PRODUCT.md](docs/PRODUCT.md) | What it is, for whom, principles, scope |
-| [docs/CONCEPT_REVIEW.md](docs/CONCEPT_REVIEW.md) | Critique of the first concept, existing analogs, what changed |
 | [docs/DOMAIN_MODEL.md](docs/DOMAIN_MODEL.md) | Entities and invariants |
 | [docs/SYSTEM_DESIGN.md](docs/SYSTEM_DESIGN.md) | How the parts fit: server, storage, capture, backup, testing |
-| [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Installing on the Mac mini and the MacBook, Tailscale, the app on the phones and the iPad, updating, export and restore |
-| [docs/ROADMAP.md](docs/ROADMAP.md) | Milestones and their "done when" |
-| [docs/BACKLOG.md](docs/BACKLOG.md) | Tickets, spikes, open questions |
+| [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Installing on the MacBook (primary) and the Mac mini (live app and copy), Tailscale, the app and the Shortcut on the phones, updating, swapping roles, export and restore |
+| [docs/BACKLOG.md](docs/BACKLOG.md) | Milestones, tickets in order of work, spikes, open questions |
 | [docs/adr/](docs/adr/README.md) | Decision records |
 | [AGENTS.md](AGENTS.md) | Rules for anyone, human or agent, changing this repository |
 
@@ -86,7 +86,7 @@ bun install
 | Restore an export as the library (which must not exist yet) | `DRAWTRAIL_LIBRARY=./restored cargo run -p drawtrail-server -- restore --from backup.zip` |
 | Check the library: database, every original re-hashed, orphans | `cargo run -p drawtrail-server -- verify` |
 | Copy the database consistently to one file | `cargo run -p drawtrail-server -- snapshot --out copy.sqlite` |
-| Install as a service on this Mac (primary, or `--role replica --primary-url URL`) | `scripts/install.sh` |
+| Install as a service on this Mac (primary, or `--role replica --primary-url URL` for the Mac mini's copy) | `scripts/install.sh` |
 | Update an installation: pull, build, snapshot, install, restart, roll back on failure | `scripts/update.sh` |
 | Update another Mac over SSH | `scripts/remote-update.sh <ssh-host> [repo-path]` |
 | Remove the service and its files (never the library) | `scripts/uninstall.sh` |
@@ -108,6 +108,8 @@ curl http://127.0.0.1:4780/api/artworks
 
 All under `/api`. Errors are `{ "code": "...", "field": "..." }`. The full contract is [apps/web/src/api/generated/openapi.json](apps/web/src/api/generated/openapi.json).
 
+Every request, reads and the web app included, must name a host the server answers to in `Host` and in every `X-Forwarded-Host` entry: `localhost`, an IP address, a `*.ts.net` or `*.local` name, or one listed in `DRAWTRAIL_ALLOWED_HOSTS`. Otherwise `403 { "code": "host_not_allowed" }`; this stops DNS rebinding. A request that changes something (any method but GET, HEAD and OPTIONS) and carries an `Origin` header is refused with `403 { "code": "foreign_origin" }` unless that origin's host and port are the request's `Host` or `X-Forwarded-Host`: a page of another site cannot post through the family's browser. Requests without `Origin` (curl, the iOS Shortcut, a replica) are not affected. See [ADR 0007](docs/adr/0007-profiles-and-secure-context.md).
+
 | Endpoint | Purpose |
 |---|---|
 | `GET /health` | Liveness and version |
@@ -116,7 +118,7 @@ All under `/api`. Errors are `{ "code": "...", "field": "..." }`. The full contr
 | `PUT /profiles/{id}/pin` · `POST /profiles/{id}/verify-pin` | Set, change or remove an adult's PIN (4 to 8 digits); check one. Only `has_pin` is ever returned |
 | `GET /artworks?cursor=&limit=&artist=&sort=&favorite=&tag=&untagged=&group=` | The wall, without the trash. `sort=imported` (default, newest import first) or `created` (latest creation date first, unknown dates last as their own group). `tag` may repeat: a work must carry every tag named (labels, any case); `untagged=true` gives the works without tags. `group=tag` returns a row per tag and work, tag after tag by label and the works without tags last, each row with its `group_tag`; filters, sort and the cursor work as usual. Each work has its cover (hash, pixel size, thumbnail URL) and its `tag_ids` |
 | `GET /artworks/{id}` | One work with pages, assets, tags, story, comments and `duplicate_of` |
-| `POST /artworks` | Multipart `file` + `artist_id` (+ `origin`): a new one-page work. Up to 512 MB, streamed to disk |
+| `POST /artworks` | Multipart `file` + `artist_id` (+ `origin`, + `on_duplicate`): a new one-page work, `201`. Up to 512 MB, streamed to disk. With `on_duplicate=skip`, when the artist already has a work outside the trash with exactly these bytes as a page image (`original` or, for a digital work, `render`), nothing is created and that work (the oldest) is answered with `200`: an upload that is retried makes one work. Absent or `keep`: a new work regardless |
 | `PATCH /artworks/{id}` | Title, creation date and precision, medium, state, origin, artist, cover page, where the paper is and its size |
 | `DELETE /artworks/{id}` · `POST /artworks/{id}/restore` | Move to the trash; take back out |
 | `POST /artworks/{id}/pages` · `PUT /artworks/{id}/pages/order` | Add a page (multipart `file`, `label`); reorder all pages |
@@ -136,7 +138,7 @@ All under `/api`. Errors are `{ "code": "...", "field": "..." }`. The full contr
 | `GET /media/{sha256}/original` | The imported bytes, with range support |
 | `GET /media/{sha256}/thumb` · `/preview` | JPEG derivatives (about 400 px and 2000 px), made on demand |
 | `GET /export?profile=` | The whole library as a ZIP download: `manifest.json` and `originals/<sha256>`. Adult profile only (header, or `profile` for a plain link) |
-| `GET /sync/snapshot` · `GET /sync/originals?after=&limit=` | For a replica: a consistent copy of the database; every original's hash and size, paged |
+| `GET /sync/revision` · `GET /sync/snapshot` · `GET /sync/originals?after=&limit=` | For a replica: an opaque `revision` that changes with every change to the library's rows; a consistent copy of the database, without PIN hashes; every original's hash and size, paged |
 | `GET /sync/status` · `POST /sync/pull?wait=` | On a replica: state of the copy; pull now (`202`, or `200` with the outcome when `wait=true`). `409 not_a_replica` on a primary |
 
 The acting profile is the `X-Drawtrail-Profile` request header (a profile ID); without it the first profile acts. It decides whose favourites are shown and who is recorded as author; it is not a security mechanism.
@@ -147,21 +149,24 @@ Emptying the trash deletes the works in it for good. A file leaves the disk only
 
 The commands `export`, `restore`, `verify` and `snapshot` work on the library named by `DRAWTRAIL_LIBRARY`, print one JSON document and end with status 0 (fine), 1 (failed, or problems found) or 2 (wrong usage). `export`, `verify` and `snapshot` only read and can run next to a running server. `restore` checks every checksum and every reference first and creates nothing if anything is wrong; its report lists each problem by code. An export has no thumbnails and no PIN hashes. Format and rules: [ADR 0008](docs/adr/0008-portable-backup.md).
 
-A replica (`DRAWTRAIL_ROLE=replica`) pulls from its primary at start and then on a timer: missing originals first, each verified by hash, then a database snapshot that replaces its own in one transaction. It answers every writing request with `409 { "code": "read_only_replica" }`. A failed pull leaves the previous copy in place. See [ADR 0012](docs/adr/0012-read-only-replica.md).
+A replica (`DRAWTRAIL_ROLE=replica`) pulls from its primary at start and then on a timer: missing originals first, each verified by hash, then, when the primary's revision has changed since the last snapshot, a database snapshot that replaces its own in one transaction. A replica holds no PIN hashes. It answers every writing request with `409 { "code": "read_only_replica" }`. A failed pull leaves the previous copy in place. See [ADR 0012](docs/adr/0012-read-only-replica.md).
 
-HEIC thumbnails and previews need macOS (the server uses `/usr/bin/sips`); elsewhere HEIC files are stored and served but have no derivatives. See ADR 0003.
+The server writes one line per API request to stderr: method, route pattern (never the path's IDs as sent, never the query string), status, milliseconds until the response starts and the request's `Content-Length`, refusals included. Health checks and pictures (`/media/…`, page thumbnails and previews) are not logged.
+
+HEIC thumbnails and previews need macOS (the server uses `/usr/bin/sips`); elsewhere HEIC files are stored and served but have no derivatives or pixel size. The size is read at upload with `sips -g` and the file's `irot` turn, without converting the picture. See ADR 0003.
 
 Settings (environment variables):
 
 | Variable | Default | Meaning |
 |---|---|---|
 | `DRAWTRAIL_LIBRARY` | `./library` | Library directory: database and media. Created if missing. The default is git-ignored; keep a real library outside the repository |
-| `DRAWTRAIL_ADDR` | `127.0.0.1:4780` | Address the server listens on. Loopback, with Tailscale Serve in front; `0.0.0.0:4780` opens it to the home network over plain HTTP ([trade-off](docs/DEPLOYMENT.md#the-alternative-listening-on-the-home-network)) |
+| `DRAWTRAIL_ADDR` | `127.0.0.1:4780` | Address the server listens on. Loopback, with Tailscale Serve in front; `0.0.0.0:4780` opens it to the home network over plain HTTP ([trade-off](docs/DEPLOYMENT.md#2-one-address-for-every-device-tailscale-serve)) |
 | `DRAWTRAIL_ROLE` | `primary` | `primary`, or `replica`: a read-only copy of another server's library |
 | `DRAWTRAIL_PRIMARY_URL` | none | For a replica, required: the primary's address, `https://…` or `http://…` |
 | `DRAWTRAIL_SYNC_INTERVAL_SECS` | `300` | For a replica: seconds between pulls |
 | `DRAWTRAIL_WEB_DIR` | `apps/web/dist` if it exists | Directory with the built web app (`bun run build`). Served at `/` with `index.html` for the app's own routes; only `/assets/` is cached for good, the service worker, the manifest and the page are always asked for again. Without it the server is the API only |
-| `DRAWTRAIL_SERVER` | `http://127.0.0.1:4780` | Where the dev web server proxies `/api` |
+| `DRAWTRAIL_ALLOWED_HOSTS` | none | Host names the server answers to besides `localhost`, IP addresses, `*.ts.net` and `*.local`, comma-separated (for example a name on the home router). Others get `403 host_not_allowed` |
+| `DRAWTRAIL_SERVER` | `http://127.0.0.1:4780` | Where the dev web server proxies `/api` (it passes the browser's host on in `X-Forwarded-Host`, for the `Origin` check) |
 
 The scripts read `DRAWTRAIL_PREFIX` (where the service is installed; default `~/Library/Application Support/DrawTrail`), `DRAWTRAIL_KEEP_BACKUPS` (database snapshots kept by `update.sh`; default 10) and `DRAWTRAIL_KEEP_VERSIONS` (default 3).
 

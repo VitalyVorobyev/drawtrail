@@ -102,6 +102,16 @@ struct Saved {
     last_error: Option<String>,
     originals_present: u64,
     originals_expected: u64,
+    #[serde(default)]
+    applied: Option<Applied>,
+}
+
+/// The last snapshot this copy took: the primary's revision it came from, and this database's
+/// own revision just after. While both still hold, a new snapshot would change nothing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Applied {
+    primary: String,
+    local: String,
 }
 
 /// Why a pull stopped. The code is what the API reports.
@@ -147,6 +157,11 @@ impl From<reqwest::Error> for SyncError {
 }
 
 #[derive(Debug, Deserialize)]
+struct Revision {
+    revision: String,
+}
+
+#[derive(Debug, Deserialize)]
 struct OriginalsPage {
     items: Vec<ListedOriginal>,
     next_after: Option<String>,
@@ -173,6 +188,8 @@ pub struct Replica {
     client: reqwest::Client,
     state_file: PathBuf,
     status: Mutex<SyncStatus>,
+    /// See [`Applied`]; kept in the state file.
+    applied: Mutex<Option<Applied>>,
     /// One pull at a time.
     pulling: tokio::sync::Mutex<()>,
 }
@@ -210,6 +227,7 @@ impl Replica {
                 }
             }
         };
+        let applied = Mutex::new(saved.applied);
         let status = SyncStatus {
             primary_url: config.primary_url.clone(),
             interval_secs: config.interval.as_secs(),
@@ -227,6 +245,7 @@ impl Replica {
             client,
             state_file,
             status: Mutex::new(status),
+            applied,
             pulling: tokio::sync::Mutex::new(()),
         })
     }
@@ -254,6 +273,7 @@ impl Replica {
             last_error: status.last_error,
             originals_present: status.originals_present,
             originals_expected: status.originals_expected,
+            applied: self.applied.lock().expect("applied lock").clone(),
         };
         let partial = self.state_file.with_extension("json.partial");
         let written = serde_json::to_vec_pretty(&saved)
@@ -307,7 +327,20 @@ impl Replica {
         });
         self.fetch_all(state, missing).await?;
 
-        // 2. The snapshot, checked in staging before it touches anything.
+        // 2. Nothing changed on the primary since the last snapshot, and nothing here either:
+        //    the copy is equal already, and the primary is spared a whole-database copy. An
+        //    older primary without the revision answers 404 and is pulled from as before.
+        let revision = self.primary_revision().await?;
+        if let Some(primary) = &revision {
+            let local = db::revision(&state.db).await?;
+            let applied = self.applied.lock().expect("applied lock").clone();
+            if applied.is_some_and(|applied| applied.primary == *primary && applied.local == local)
+            {
+                return Ok(());
+            }
+        }
+
+        // 3. The snapshot, checked in staging before it touches anything.
         self.update(|status| status.phase = Some(SyncPhase::Snapshot));
         let snapshot = TempFile(state.media.staging_path(".snapshot.sqlite"));
         self.download_snapshot(&snapshot.0).await?;
@@ -326,7 +359,7 @@ impl Replica {
             return Err(SyncError::new("library_mismatch"));
         }
 
-        // 3. Whatever was imported on the primary between the listing and the snapshot: no
+        // 4. Whatever was imported on the primary between the listing and the snapshot: no
         //    row may arrive before its bytes.
         let expected = info.originals.len() as u64;
         let listed = info
@@ -341,7 +374,7 @@ impl Replica {
         });
         self.fetch_all(state, late).await?;
 
-        // 4. One transaction: the old library or the new one, never a mixture.
+        // 5. One transaction: the old library or the new one, never a mixture.
         self.update(|status| status.phase = Some(SyncPhase::Applying));
         let path = snapshot
             .0
@@ -349,7 +382,30 @@ impl Replica {
             .ok_or_else(|| SyncError::new("io"))?
             .to_owned();
         db::replace_from_snapshot(&state.db, &path).await?;
+        // The revision was read before the snapshot was taken: a change in between makes the
+        // next pull take another snapshot, never miss one.
+        let applied = match revision {
+            Some(primary) => Some(Applied {
+                primary,
+                local: db::revision(&state.db).await?,
+            }),
+            None => None,
+        };
+        *self.applied.lock().expect("applied lock") = applied;
         Ok(())
+    }
+
+    /// The primary's revision, or nothing from a primary too old to have one.
+    async fn primary_revision(&self) -> Result<Option<String>, SyncError> {
+        let url = format!("{}/api/sync/revision", self.config.primary_url);
+        let response = self.client.get(url).timeout(READ_TIMEOUT).send().await?;
+        if response.status() == reqwest::StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        let body = response.error_for_status()?.bytes().await?;
+        let revision: Revision =
+            serde_json::from_slice(&body).map_err(|err| SyncError::logged("primary_error", err))?;
+        Ok(Some(revision.revision))
     }
 
     /// Every original of the primary, read page by page.

@@ -61,7 +61,15 @@ impl Reply {
     }
 }
 
-pub async fn send(state: &AppState, request: Request<Body>) -> Reply {
+/// The `Host` a client on the same machine sends, unless the test sets its own.
+pub const TEST_HOST: &str = "127.0.0.1:4780";
+
+pub async fn send(state: &AppState, mut request: Request<Body>) -> Reply {
+    if !request.headers().contains_key(header::HOST) {
+        request
+            .headers_mut()
+            .insert(header::HOST, header::HeaderValue::from_static(TEST_HOST));
+    }
     let response = app(state.clone()).oneshot(request).await.unwrap();
     let status = response.status();
     let headers = response.headers().clone();

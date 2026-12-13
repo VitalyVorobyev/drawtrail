@@ -5,7 +5,10 @@ use std::{io, path::Path, sync::Arc};
 use sqlx::SqlitePool;
 use tokio::sync::RwLock;
 
-use crate::{config::Role, db, derivatives::Derivatives, media::MediaStore, sync::Replica};
+use crate::{
+    config::Role, db, derivatives::Derivatives, hosts::AllowedHosts, media::MediaStore,
+    sync::Replica,
+};
 
 /// File name of the database inside the library directory.
 pub const DATABASE_FILE: &str = "drawtrail.sqlite";
@@ -21,6 +24,8 @@ pub struct AppState {
     pub store_lock: Arc<RwLock<()>>,
     /// Set when this server is a read-only replica (ADR 0012); a primary has none.
     pub replica: Option<Arc<Replica>>,
+    /// Names the server answers to besides the built-in ones (`DRAWTRAIL_ALLOWED_HOSTS`).
+    pub allowed_hosts: AllowedHosts,
 }
 
 #[derive(Debug)]
@@ -56,7 +61,12 @@ impl AppState {
             .map_err(OpenError::Database)?;
         let derivatives = Arc::new(Derivatives::new(Arc::clone(&media)));
         let replica = match role {
-            Role::Primary => None,
+            Role::Primary => {
+                db::renew_revision_epoch(&db)
+                    .await
+                    .map_err(OpenError::Database)?;
+                None
+            }
             Role::Replica(config) => Some(Arc::new(
                 Replica::new(library_dir, config.clone(), &db)
                     .await
@@ -69,6 +79,7 @@ impl AppState {
             derivatives,
             store_lock: Arc::default(),
             replica,
+            allowed_hosts: AllowedHosts::default(),
         })
     }
 

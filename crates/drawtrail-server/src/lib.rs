@@ -12,6 +12,10 @@ pub mod derivatives;
 pub mod dump;
 pub mod error;
 pub mod export;
+// Only the macOS HEIC path reads it.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod heif;
+pub mod hosts;
 pub mod import;
 pub mod media;
 pub mod pin;

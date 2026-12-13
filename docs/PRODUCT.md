@@ -1,17 +1,15 @@
 # Product concept
 
-DrawTrail is a young artist's studio, backed by a family archive. He keeps his work in it, tells its stories, and sorts it his own way with tags. A parent helps, takes part and looks after the backups.
+DrawTrail is a young artist's studio, backed by a family archive. He keeps his work in it, tells its stories, and sorts it his own way with tags. A parent helps, takes part and looks after the backups. For now the parent is the main user, and the library lives on the parent's MacBook.
 
 The archive must be trustworthy for a decade. Being his own place for his work is why anyone opens it.
 
 **Where this stands.** The product is the Studio, with tags as its way of grouping. The first concept also had two more spaces, Worlds (a lore book) and Exhibitions (shows for the family). They are on hold and are not designed: what they should be will be decided from how the family actually uses the Studio. A short note of the idea is [below](#on-hold-worlds-and-exhibitions).
 
-Why the first concept looked the way it did: [CONCEPT_REVIEW.md](CONCEPT_REVIEW.md).
-
 ## People
 
-- **The artist** — 10–13, reads and types independently, draws on paper and digitally. Owner of his library. Uses the Mac mini and an iPad.
-- **A parent** — co-creator and helper. Captures the paper backlog, comments, sorts with him, owns backups. May have an artist profile of their own.
+- **A parent** — the main user for now. Captures the paper backlog with an iPhone and the MacBook, imports, comments, sorts with the artist, owns backups. Their MacBook runs the server. May have an artist profile of their own.
+- **The artist** — 10–13, reads and types independently, draws on paper and digitally. Owner of his library. Edits from the Mac mini, where the studio is an installed app that opens the MacBook's library, and photographs on an Android phone. The mini also keeps a read-only second copy.
 
 ## Principles
 
@@ -51,10 +49,10 @@ Tags are also the practical stand-in for what the spaces on hold were meant to d
 
 ## Journeys
 
-1. **Capture.** He or a parent photographs a drawing, adjusts four corners if needed, saves. Under ten seconds; nothing else is required.
+1. **Capture.** A parent or he photographs a drawing, or shares it from the phone's photos, adjusts four corners if needed, saves. Under ten seconds; nothing else is required. If the MacBook is asleep, the picture waits on the phone and arrives later, once.
 2. **Backlog.** A parent imports a folder of two hundred old photos. They land as works with unknown dates, ready to be sorted together. Sorting the old pile together is itself the shared activity.
 3. **Sorting.** They select a run of drawings on the wall and tag them; later he opens "dragons" and sees every one.
-4. **Safety.** A parent exports the library, restores it on another machine, and everything is there.
+4. **Safety.** The Mac mini keeps a second copy. A parent exports the library, restores it on another machine, and everything is there.
 
 ## On hold: Worlds and Exhibitions
 
@@ -67,7 +65,7 @@ They come back, in whatever shape, only after the family has used the Studio and
 
 ## Milestone scope
 
-See [ROADMAP.md](ROADMAP.md).
+See [BACKLOG.md](BACKLOG.md).
 
 ## Not in scope
 

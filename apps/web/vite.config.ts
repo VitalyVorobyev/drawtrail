@@ -66,5 +66,7 @@ function serviceWorker(): Plugin {
 
 export default defineConfig({
   plugins: [react(), tailwindcss(), serviceWorker()],
-  server: { proxy: { "/api": SERVER } },
+  // `changeOrigin` sends the server's own Host; `xfwd` keeps the browser's in X-Forwarded-Host,
+  // which the server's Origin check compares with the page's origin (localhost:5173).
+  server: { proxy: { "/api": { target: SERVER, changeOrigin: true, xfwd: true } } },
 });

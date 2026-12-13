@@ -63,7 +63,8 @@ async fn shutdown_signal() {
 
 async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     let config = Config::from_env()?;
-    let state = AppState::open_as(&config.library_dir, &config.role).await?;
+    let mut state = AppState::open_as(&config.library_dir, &config.role).await?;
+    state.allowed_hosts = config.allowed_hosts.clone();
     let listener = TcpListener::bind(&config.addr).await?;
     println!(
         "drawtrail-server listening on http://{} (library: {})",
@@ -84,7 +85,7 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
                 "drawtrail-server serving the web app from {}",
                 web_dir.display()
             );
-            with_web_app(app(state.clone()), web_dir)
+            with_web_app(state.clone(), web_dir)
         }
         None => {
             println!("drawtrail-server: no web app directory, serving the API only");

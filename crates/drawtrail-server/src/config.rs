@@ -2,6 +2,8 @@
 
 use std::{fmt, path::PathBuf, time::Duration};
 
+use crate::hosts::AllowedHosts;
+
 /// Default listen address: loopback, with Tailscale Serve in front (ADR 0007, docs/DEPLOYMENT.md).
 pub const DEFAULT_ADDR: &str = "127.0.0.1:4780";
 
@@ -41,6 +43,8 @@ pub struct Config {
     /// Directory holding the built web app; `None` serves the API only.
     pub web_dir: Option<PathBuf>,
     pub role: Role,
+    /// Host names allowed besides `localhost`, IP addresses, `*.ts.net` and `*.local`.
+    pub allowed_hosts: AllowedHosts,
 }
 
 /// A setting that cannot be used. Names the variable; never echoes its value.
@@ -59,7 +63,7 @@ impl std::error::Error for ConfigError {}
 
 impl Config {
     /// Reads `DRAWTRAIL_LIBRARY`, `DRAWTRAIL_ADDR`, `DRAWTRAIL_WEB_DIR`, `DRAWTRAIL_ROLE`,
-    /// `DRAWTRAIL_PRIMARY_URL` and `DRAWTRAIL_SYNC_INTERVAL_SECS`.
+    /// `DRAWTRAIL_PRIMARY_URL`, `DRAWTRAIL_SYNC_INTERVAL_SECS` and `DRAWTRAIL_ALLOWED_HOSTS`.
     pub fn from_env() -> Result<Self, ConfigError> {
         let mut config = Self::from_lookup(|key| std::env::var(key).ok())?;
         if config.web_dir.is_none() && PathBuf::from(DEFAULT_WEB_DIR).join("index.html").is_file() {
@@ -104,6 +108,7 @@ impl Config {
             addr: get("DRAWTRAIL_ADDR").unwrap_or_else(|| DEFAULT_ADDR.to_owned()),
             web_dir: get("DRAWTRAIL_WEB_DIR").map(PathBuf::from),
             role,
+            allowed_hosts: AllowedHosts::parse(&get("DRAWTRAIL_ALLOWED_HOSTS").unwrap_or_default()),
         })
     }
 }
@@ -128,6 +133,7 @@ mod tests {
         assert_eq!(config.addr, DEFAULT_ADDR);
         assert_eq!(config.web_dir, None);
         assert_eq!(config.role, Role::Primary);
+        assert_eq!(config.allowed_hosts, AllowedHosts::default());
     }
 
     #[test]
@@ -137,8 +143,10 @@ mod tests {
             ("DRAWTRAIL_ADDR", "127.0.0.1:1"),
             ("DRAWTRAIL_WEB_DIR", "/tmp/web"),
             ("DRAWTRAIL_ROLE", "primary"),
+            ("DRAWTRAIL_ALLOWED_HOSTS", "studio.home.example"),
         ]))
         .unwrap();
+        assert!(config.allowed_hosts.allows("studio.home.example:4780"));
         assert_eq!(config.library_dir, PathBuf::from("/tmp/lib"));
         assert_eq!(config.addr, "127.0.0.1:1");
         assert_eq!(config.web_dir, Some(PathBuf::from("/tmp/web")));
