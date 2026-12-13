@@ -20,7 +20,7 @@ One family uses the app on a home network. Real accounts and passwords would add
 
 **Secure context (accepted)**
 
-- Use Tailscale Serve on the Mac mini. It gives a stable `https://` name with a valid certificate, reachable from the family's devices at home and away, and from nowhere else.
+- Use Tailscale Serve on the primary (the Mac mini here; *the parent's MacBook since ADR 0014*). It gives a stable `https://` name with a valid certificate, reachable from the family's devices at home and away, and from nowhere else.
 
 Alternative: a home-made certificate authority (for example mkcert) with its root installed on each device. No third party; more set-up per device; no access away from home.
 

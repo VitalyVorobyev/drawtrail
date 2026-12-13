@@ -1,6 +1,6 @@
 # System design
 
-One server on the family Mac mini holds the library and serves a web app to every device in the house. Decisions and their reasons are in [adr/](adr/); this document describes how the parts fit.
+One server on the parent's MacBook holds the library and serves a web app to every device of the family (ADR 0014). Decisions and their reasons are in [adr/](adr/); this document describes how the parts fit.
 
 Status: design for M0–M1. Sections marked *later* are direction, not commitment.
 
@@ -16,14 +16,14 @@ Status: design for M0–M1. Sections marked *later* are direction, not commitmen
                   |  api · media · jobs  |
                   +----------+-----------+
                              |
-              library directory on the Mac mini
+              library directory on the MacBook
      drawtrail.sqlite · originals/ · derived/ · staging/
                              |
-          read-only replica on the MacBook (ADR 0012)
+          read-only replica on the Mac mini (ADR 0012)
 ```
 
 - **Server:** `crates/drawtrail-server`. API, media store, derivative generation, export and restore. Serves the built web app, so a deployment is one binary and one directory.
-- **Web app:** `apps/web`. React single-page app. Holds no durable data.
+- **Web app:** `apps/web`. React single-page app. Holds no library data; only pictures waiting in the upload queue are kept on the device until the server has them.
 - **Library directory:** everything the family owns. Copying it is a complete backup.
 
 ## Library directory
@@ -113,7 +113,8 @@ Known gaps after M0-8, to be closed by later tickets:
 - **Export:** a directory or ZIP with `manifest.json` (schema version, library ID, every entity) and `originals/<sha256>`. Derivatives are not included.
 - **Restore:** into an empty library only. Verifies every checksum and reference, rejects unsafe paths, reports exactly what is missing. A restore that finds a problem creates nothing.
 - **Integrity check:** `drawtrail-server verify` re-hashes every original and reports missing files, changed files and orphans.
-- **Replica** (ADR 0012): the MacBook runs the same binary as a read-only replica and pulls a consistent database snapshot plus any originals it lacks. Because originals are immutable and content-addressed, this is incremental by nature. It is the scheduled backup, and it keeps the library usable when the Mac mini is off.
+- **Replica** (ADR 0012, 0014): the Mac mini runs the same binary as a read-only replica and pulls a consistent database snapshot plus any originals it lacks. Because originals are immutable and content-addressed, this is incremental by nature. It is the scheduled backup, and it keeps the library browsable when the MacBook is asleep.
+- **Upload queue** (ADR 0014): pictures captured, picked or shared in the web app wait in IndexedDB on the device and are sent when the server answers, with `on_duplicate=skip` so a retry creates nothing twice.
 - **Restore drill:** an automated test restores an export into a fresh library and compares. A manual drill on a second machine is part of finishing M1.
 - Do not point Time Machine or a file-sync tool at a live `drawtrail.sqlite` and call it a backup; use the export or the snapshot.
 
@@ -132,5 +133,5 @@ Known gaps after M0-8, to be closed by later tickets:
 
 - Development: run by hand in a terminal.
 - The family's machines: a per-user `launchd` service installed by `scripts/install.sh`, versions side by side with a `current` link, the library outside the user's Documents. `scripts/update.sh` snapshots the database, installs, restarts, checks health and goes back if the check fails. Step by step: [DEPLOYMENT](DEPLOYMENT.md).
-- The service starts at login, not at boot; the Mac mini logs in automatically.
+- The service starts at login, not at boot; the MacBook's user logs in after a restart.
 - No Docker, no reverse proxy other than Tailscale Serve.
