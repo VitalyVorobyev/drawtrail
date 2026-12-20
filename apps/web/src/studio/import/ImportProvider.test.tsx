@@ -40,7 +40,7 @@ function OpenButton() {
 
 function renderImport(upload: UploadFn, deviceArtistId = artist.id) {
   const client = createQueryClient();
-  client.setQueryData(queryKeys.library, { id: "library-1", name: "DrawTrail", role: "primary", replica: null });
+  client.setQueryData(queryKeys.library, { id: "library-1", name: "DrawTrail", role: "primary", can_write: true, replica: null });
   client.setQueryData(queryKeys.wall(ALL_WORKS), { pages: [{ items: [work("old")], next_cursor: null }], pageParams: [null] });
   render(
     <QueryClientProvider client={client}>
@@ -155,7 +155,7 @@ test("starts as this device's artist, whoever is acting, and goes back to it aft
 test("a picture the studio already had is said so, and nothing is offered to remove", async () => {
   const send: SendFn = ({ file }) => Promise.resolve({ status: 200, detail: detailOf(work(`old-${file.name}`)) });
   const client = createQueryClient();
-  client.setQueryData(queryKeys.library, { id: "library-1", name: "DrawTrail", role: "primary", replica: null });
+  client.setQueryData(queryKeys.library, { id: "library-1", name: "DrawTrail", role: "primary", can_write: true, replica: null });
   render(
     <QueryClientProvider client={client}>
       <ProfileContext

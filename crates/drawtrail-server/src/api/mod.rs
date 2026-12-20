@@ -4,6 +4,7 @@ pub mod artworks;
 pub mod details;
 pub mod export;
 pub mod favorites;
+pub mod google_photos;
 pub mod health;
 pub mod library;
 pub mod media;
@@ -109,12 +110,29 @@ pub fn app(state: AppState) -> Router {
         .route("/media/{sha256}/thumb", get(media::get_thumb))
         .route("/media/{sha256}/preview", get(media::get_preview))
         .route("/export", get(export::export))
+        .route("/google-photos/status", get(google_photos::get_status))
+        .route("/google-photos/auth/start", post(google_photos::start_auth))
+        .route("/google-photos/callback", get(google_photos::auth_callback))
+        .route("/google-photos/disconnect", post(google_photos::disconnect))
+        .route(
+            "/google-photos/sessions",
+            post(google_photos::create_session),
+        )
+        .route(
+            "/google-photos/sessions/{id}",
+            get(google_photos::get_session),
+        )
         .route("/sync/revision", get(sync::get_revision))
         .route("/sync/snapshot", get(sync::get_snapshot))
         .route("/sync/originals", get(sync::list_originals))
         .route("/sync/status", get(sync::get_status))
         .route("/sync/pull", post(sync::pull))
         .fallback(|| async { ApiError::not_found() })
+        // Per-email / service-token write control on a primary behind Cloudflare Access (ADR 0015).
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            crate::access::enforce_write_access,
+        ))
         // One layer over every method and path: a replica changes nothing (ADR 0012).
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
@@ -128,9 +146,44 @@ pub fn app(state: AppState) -> Router {
             state.allowed_hosts.clone(),
             hosts::refuse_unknown_hosts,
         ))
+        // Security headers and default `private, no-store` caching on every API response,
+        // including 401/403/404 refusals.
+        .layer(axum::middleware::from_fn(add_security_headers))
         // Outermost, so refusals are logged too.
         .layer(axum::middleware::from_fn(request_log::log_request));
     Router::new().nest("/api", api).with_state(state)
+}
+
+/// Applies baseline security headers and default `private, no-store` caching to API responses.
+/// Preserves stricter or endpoint-specific `Content-Security-Policy` and `Cache-Control` headers
+/// (for example `/media/*`'s sandbox policy and immutable cache).
+pub async fn add_security_headers(
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    use axum::http::{
+        HeaderValue,
+        header::{
+            CACHE_CONTROL, CONTENT_SECURITY_POLICY, REFERRER_POLICY, X_CONTENT_TYPE_OPTIONS,
+            X_FRAME_OPTIONS,
+        },
+    };
+    let mut response = next.run(request).await;
+    let headers = response.headers_mut();
+    headers
+        .entry(X_CONTENT_TYPE_OPTIONS)
+        .or_insert(HeaderValue::from_static("nosniff"));
+    headers.insert(X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    headers.insert(REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
+    headers
+        .entry(CONTENT_SECURITY_POLICY)
+        .or_insert(HeaderValue::from_static(
+            "default-src 'none'; frame-ancestors 'none'",
+        ));
+    headers
+        .entry(CACHE_CONTROL)
+        .or_insert(HeaderValue::from_static("private, no-store"));
+    response
 }
 
 #[derive(OpenApi)]
@@ -182,6 +235,11 @@ pub fn app(state: AppState) -> Router {
         media::get_thumb,
         media::get_preview,
         export::export,
+        google_photos::get_status,
+        google_photos::start_auth,
+        google_photos::disconnect,
+        google_photos::create_session,
+        google_photos::get_session,
         sync::get_revision,
         sync::get_snapshot,
         sync::list_originals,
@@ -208,8 +266,9 @@ pub fn openapi_json() -> String {
 /// it. Reads pass too.
 ///
 /// The origin's host and port must equal the request's `Host`, or one entry of
-/// `X-Forwarded-Host`. Tailscale Serve passes the public host on in both; the dev server's proxy
-/// (`apps/web/vite.config.ts`) rewrites `Host` and keeps the browser's in `X-Forwarded-Host`.
+/// `X-Forwarded-Host`. Cloudflare Tunnel and similar reverse proxies pass the public host on;
+/// the dev server's proxy (`apps/web/vite.config.ts`) rewrites `Host` and keeps the browser's in
+/// `X-Forwarded-Host`.
 /// Trusting that header weakens nothing: a page of another site cannot set it on a request
 /// without the server agreeing first (CORS), which it never does.
 pub async fn refuse_foreign_origins(

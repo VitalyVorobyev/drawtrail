@@ -80,7 +80,7 @@ impl Write for ChannelWriter {
     responses(
         (status = 200, description = "A ZIP with `manifest.json` and `originals/<sha256>`: everything needed to restore the library. PIN hashes are not included. A download that breaks off is not a valid archive", content_type = "application/zip", body = FileBytes),
         (status = 400, body = ErrorBody),
-        (status = 403, description = "`adult_required`", body = ErrorBody),
+        (status = 403, description = "`adult_required` or `read_only_access`", body = ErrorBody),
         (status = 500, body = ErrorBody)
     )
 )]

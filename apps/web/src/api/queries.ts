@@ -55,9 +55,16 @@ export function useLibrary() {
   });
 }
 
-/** True on a replica: nothing can be changed here, so the app offers nothing that changes. */
+/** True on a replica or when the signed-in visitor has view-only access: nothing can be changed here. */
 export function useReadOnly(): boolean {
-  return useLibrary().data?.role === "replica";
+  const library = useLibrary().data;
+  return library?.role === "replica" || library?.can_write === false;
+}
+
+/** True for a view-only visitor on the primary (not a local replica): skips profile picking and hides personal/trash chrome. */
+export function useReadOnlyVisitor(): boolean {
+  const library = useLibrary().data;
+  return library?.role === "primary" && library.can_write === false;
 }
 
 export function useProfiles() {

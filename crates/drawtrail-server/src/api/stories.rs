@@ -2,7 +2,7 @@
 //! Two different things, stored and returned apart (ADR 0009).
 
 use axum::{
-    Json,
+    Extension, Json,
     extract::{Path, State, rejection::JsonRejection},
     http::StatusCode,
 };
@@ -16,6 +16,7 @@ use super::{
     clean_text, existing_artwork, forbidden, json_body, live_artwork, parse_id,
 };
 use crate::{
+    access::CallerKind,
     db,
     error::{ApiError, ErrorBody},
     state::AppState,
@@ -272,9 +273,14 @@ pub async fn put_story(
 )]
 pub async fn list_story_revisions(
     State(state): State<AppState>,
+    caller: Option<Extension<CallerKind>>,
     Path(id): Path<String>,
 ) -> Result<Json<Vec<StoryRevision>>, ApiError> {
-    let (artwork_id, _trashed) = existing_artwork(&state.db, &id).await?;
+    let caller = caller.map_or(CallerKind::Writer, |Extension(kind)| kind);
+    let (artwork_id, trashed) = existing_artwork(&state.db, &id).await?;
+    if trashed && !caller.can_see_trashed() {
+        return Err(ApiError::not_found());
+    }
     let rows: Vec<RevisionRow> = sqlx::query_as(
         "SELECT r.revision, r.author_id, r.text, r.audio_asset_id, r.written_at \
          FROM story_revision r JOIN story s ON s.id = r.story_id \
@@ -308,9 +314,14 @@ pub async fn list_story_revisions(
 )]
 pub async fn list_comments(
     State(state): State<AppState>,
+    caller: Option<Extension<CallerKind>>,
     Path(id): Path<String>,
 ) -> Result<Json<Vec<Comment>>, ApiError> {
-    let (artwork_id, _trashed) = existing_artwork(&state.db, &id).await?;
+    let caller = caller.map_or(CallerKind::Writer, |Extension(kind)| kind);
+    let (artwork_id, trashed) = existing_artwork(&state.db, &id).await?;
+    if trashed && !caller.can_see_trashed() {
+        return Err(ApiError::not_found());
+    }
     load_comments(&state.db, &artwork_id).await.map(Json)
 }
 

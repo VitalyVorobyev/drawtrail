@@ -4,9 +4,32 @@
 
 DrawTrail is a young artist's studio, backed by a private family archive. It keeps photographed paper drawings and digital artwork, the artist's own stories about them, and the tags the family sorts them with.
 
-It runs on one computer at home, the parent's MacBook; the family's other devices reach it over a private Tailscale address. No account, no cloud.
+All drawings and the database stay strictly local on the parent's MacBook. The family's other devices reach it over HTTPS at `https://drawtrail.vitavision.dev` through a Cloudflare Tunnel protected by a Cloudflare Access email allowlist ([ADR 0015](docs/adr/0015-cloudflare-tunnel-and-access.md)). No VPN app, no cloud storage.
 
 The first and only customer is the developer's own family. Working name; not legally cleared.
+
+## Run on your MacBook
+
+Requirements: [Bun](https://bun.sh) 1.4.2 and Rust 1.100 (selected automatically by `rust-toolchain.toml`).
+
+### Option 1: Try it now (stops on `Ctrl+C`)
+
+```bash
+bun install
+bun run start
+```
+
+Open `http://127.0.0.1:4780`. Test data is stored in `./library` (git-ignored).
+
+### Option 2: Install as a background service (daily use)
+
+```bash
+scripts/install.sh --allowed-hosts drawtrail.vitavision.dev
+```
+
+This builds the server and web app, stores your library safely outside the repo at `~/DrawTrail/library`, starts DrawTrail automatically at login, and waits until `http://127.0.0.1:4780/api/health` responds. To expose it safely to the family's phones and Mac mini via Cloudflare Tunnel + email allowlist, follow [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#2-one-address-for-every-device-cloudflare-tunnel--access).
+
+To update later: `scripts/update.sh`.
 
 ## Status
 
@@ -18,13 +41,13 @@ Tags are the family's way of grouping, flat and free-form. Drawings are selected
 
 The app is the Studio with its tags for now: Worlds and Exhibitions are on hold, to be designed from real use ([docs/PRODUCT.md](docs/PRODUCT.md)), and any other address leads back to the wall.
 
-The app installs on a phone or tablet from the browser ([ADR 0013](docs/adr/0013-installable-web-app.md)): a home-screen icon, its own window, a "Photograph" shortcut, and on Android "Share → DrawTrail" from the gallery. A service worker keeps the app's own files on the device, so it opens at once and says so itself when the home server is out of reach; it never stores the library, and a new version announces itself with a Reload button.
+The app installs on a phone or tablet from the browser ([ADR 0013](docs/adr/0013-installable-web-app.md)): a home-screen icon, its own window, a "Photograph" shortcut, and on Android "Share → DrawTrail" from the gallery. A service worker keeps the app's own files on the device, so it opens at once and says so itself when the home server is out of reach; it never stores the library, and a new version announces itself with a Reload button. Cloudflare Access paths (`/cdn-cgi/*`) always bypass the service worker, and expired sessions show a "Sign in" banner without losing queued uploads ([ADR 0015](docs/adr/0015-cloudflare-tunnel-and-access.md)).
 
-Adding pictures does not need the home computer to be awake ([ADR 0014](docs/adr/0014-macbook-primary-and-device-queue.md)). Every photo, picked file, shared picture and added page goes into an outbox on the device (IndexedDB) before anything is sent, and leaves it only when the studio has it. One engine sends them a few at a time, the pages of a work in order, tries again by itself when the studio answers again, and keeps what the studio refused in a list until it is retried or removed. Works and pages are sent with `on_duplicate=skip`, so a picture sent twice (its answer lost) is not added twice. A device that has been set up once opens from its own copy of the profiles while the studio is asleep, so the camera works then too; a quiet "3 waiting to be sent" in the shell opens the list. "Set up this device" (in the profile menu) chooses whose drawings the device adds (the camera, the import and shares alike), explains installing it, and gives the iPhone and iPad a Shortcut for sharing photos from the gallery straight to the studio. The live app and the copy on the Mac mini link to each other.
+Adding pictures does not need the home computer to be awake ([ADR 0014](docs/adr/0014-macbook-primary-and-device-queue.md)). Every photo, picked file, shared picture and added page goes into an outbox on the device (IndexedDB) before anything is sent, and leaves it only when the studio has it. One engine sends them a few at a time, the pages of a work in order, tries again by itself when the studio answers again (including after Cloudflare's `530` when the MacBook is asleep), and keeps what the studio refused in a list until it is retried or removed. Works and pages are sent with `on_duplicate=skip`, so a picture sent twice (its answer lost) is not added twice. A device that has been set up once opens from its own copy of the profiles while the studio is asleep, so the camera works then too; a quiet "3 waiting to be sent" in the shell opens the list. "Set up this device" (in the profile menu) chooses whose drawings the device adds (the camera, the import and shares alike), explains installing it, and gives the iPhone and iPad a Shortcut for sharing photos from the gallery straight to the studio. The live app and the copy on the Mac mini link to each other.
 
-The plan ([ADR 0014](docs/adr/0014-macbook-primary-and-device-queue.md)): the parent's MacBook is the primary, the Mac mini edits through it as an installed desktop app and keeps a read-only copy, and the phones use the installed app. The server side of safe retries is built (`on_duplicate=skip` for works and pages, a Host allow-list and an `Origin` check, replica pulls only on change, a request log). The upload queue on the device, the device setup page and the iOS Shortcut recipe are built too. Next, in this order ([docs/BACKLOG.md](docs/BACKLOG.md)): the first installation on the MacBook; the queue's storage on iOS; the phones checklist; the Mac mini.
+The plan ([ADR 0014](docs/adr/0014-macbook-primary-and-device-queue.md), [ADR 0015](docs/adr/0015-cloudflare-tunnel-and-access.md)): the parent's MacBook is the primary, the Mac mini edits through it as an installed desktop app and keeps a read-only copy, and the phones use the installed app. Next, in this order ([docs/BACKLOG.md](docs/BACKLOG.md)): the first installation on the MacBook; the queue's storage on iOS; the phones checklist; the Mac mini.
 
-Recording in the page, the camera, the long press and the other touch gestures, and everything about the installed app (Android Chrome, iOS Safari, the share sheet, Tailscale's HTTPS) have been tried in desktop browsers only (touch emulated), not yet on the family's phones and iPad: [first run on each device](docs/DEPLOYMENT.md#first-run-on-each-device). Next: [docs/BACKLOG.md](docs/BACKLOG.md).
+Recording in the page, the camera, the long press and the other touch gestures, and everything about the installed app (Android Chrome, iOS Safari, the share sheet, Cloudflare Tunnel + Access) have been tried in desktop browsers only (touch emulated), not yet on the family's phones and iPad: [first run on each device](docs/DEPLOYMENT.md#first-run-on-each-device). Next: [docs/BACKLOG.md](docs/BACKLOG.md).
 
 ## Documents
 
@@ -33,7 +56,7 @@ Recording in the page, the camera, the long press and the other touch gestures, 
 | [docs/PRODUCT.md](docs/PRODUCT.md) | What it is, for whom, principles, scope |
 | [docs/DOMAIN_MODEL.md](docs/DOMAIN_MODEL.md) | Entities and invariants |
 | [docs/SYSTEM_DESIGN.md](docs/SYSTEM_DESIGN.md) | How the parts fit: server, storage, capture, backup, testing |
-| [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Installing on the MacBook (primary) and the Mac mini (live app and copy), Tailscale, the app and the Shortcut on the phones, updating, swapping roles, export and restore |
+| [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Installing on the MacBook (primary) and the Mac mini (live app and copy), Cloudflare Tunnel + Access, the app and the Shortcut on the phones, updating, swapping roles, export and restore |
 | [docs/BACKLOG.md](docs/BACKLOG.md) | Milestones, tickets in order of work, spikes, open questions |
 | [docs/adr/](docs/adr/README.md) | Decision records |
 | [AGENTS.md](AGENTS.md) | Rules for anyone, human or agent, changing this repository |
@@ -43,7 +66,7 @@ Recording in the page, the camera, the long press and the other touch gestures, 
 ```
 apps/web                  React web app
   public/                 manifest and icons of the installable app (icons drawn by scripts/make-icons.mjs)
-  src/sw, src/pwa         service worker; install hint, shared pictures, "can't reach the studio", updates (ADR 0013)
+  src/sw, src/pwa         service worker; install hint, shared pictures, "can't reach the studio", Access sign-in, updates (ADR 0013, 0015)
   src/outbox              pictures waiting on the device (IndexedDB) and the one upload engine that sends them
   src/styles/tokens.css   design tokens: the only file with raw colours
   src/messages.ts         every user-facing string (ADR 0011)
@@ -61,38 +84,48 @@ tools/api-types           isolated toolchain that generates TypeScript types fro
 docs/                     product, design, decisions, backlog
 ```
 
-## Requirements
+## Commands reference
 
-- [Bun](https://bun.sh) 1.4.2
-- Rust 1.100 (selected by `rust-toolchain.toml`)
-
-## Setup and commands
-
-```bash
-bun install
-```
+### Development
 
 | Task | Command |
 |---|---|
-| Run the server (port 4780, library in `./library`) | `cargo run -p drawtrail-server` |
-| Build the web app and run the server that serves it (open `http://127.0.0.1:4780`) | `bun run build && cargo run --release -p drawtrail-server` |
-| Run the web app with hot reload on port 5173 (proxies `/api` to the server; start the server first). No service worker here: to try the installed app's behaviour, build and use the server's port | `bun run dev` |
-| All web checks: lint, format, types, tests, build | `bun run check` |
+| Install JS dependencies | `bun install` |
+| Build web app + run release server on `http://127.0.0.1:4780` | `bun run start` |
+| Run the server only (port 4780, library in `./library`) | `cargo run -p drawtrail-server` |
+| Run the web app with hot reload on port 5173 (proxies `/api` to the server; start the server first. No service worker here) | `bun run dev` |
+| Redraw app icons in `apps/web/public/` after changing icon or colour tokens | `bun apps/web/scripts/make-icons.mjs` |
+| Regenerate committed API contract (`apps/web/src/api/generated/`) after changing API types | `bun run api:generate` |
+| Print the OpenAPI document | `cargo run -p drawtrail-server -- openapi` |
+
+### Checks & formatting
+
+| Task | Command |
+|---|---|
+| All web checks (lint, format, types, tests, build) | `bun run check` |
 | Individual web checks | `bun run lint` · `bun run format:check` · `bun run typecheck` · `bun run test` · `bun run build` |
 | Apply formatting | `bun run format` · `cargo fmt` |
 | All server checks | `cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test` |
-| Print the OpenAPI document | `cargo run -p drawtrail-server -- openapi` |
+| Check the shell scripts | `shellcheck -x scripts/*.sh` |
+
+### Library export, restore & checks
+
+| Task | Command |
+|---|---|
 | Export the library to a ZIP or a directory | `cargo run -p drawtrail-server -- export --out backup.zip` |
-| Restore an export as the library (which must not exist yet) | `DRAWTRAIL_LIBRARY=./restored cargo run -p drawtrail-server -- restore --from backup.zip` |
+| Restore an export as the library (target must not exist yet) | `DRAWTRAIL_LIBRARY=./restored cargo run -p drawtrail-server -- restore --from backup.zip` |
 | Check the library: database, every original re-hashed, orphans | `cargo run -p drawtrail-server -- verify` |
 | Copy the database consistently to one file | `cargo run -p drawtrail-server -- snapshot --out copy.sqlite` |
-| Install as a service on this Mac (primary, or `--role replica --primary-url URL` for the Mac mini's copy) | `scripts/install.sh` |
+| Fill capture metadata and unknown artwork dates from EXIF in originals | `cargo run -p drawtrail-server -- backfill-dates` |
+
+### Service management (macOS LaunchAgent)
+
+| Task | Command |
+|---|---|
+| Install as a service on this Mac (primary, or `--role replica --primary-url URL`) | `scripts/install.sh --allowed-hosts drawtrail.vitavision.dev` |
 | Update an installation: pull, build, snapshot, install, restart, roll back on failure | `scripts/update.sh` |
 | Update another Mac over SSH | `scripts/remote-update.sh <ssh-host> [repo-path]` |
 | Remove the service and its files (never the library) | `scripts/uninstall.sh` |
-| Check the scripts | `shellcheck -x scripts/*.sh` |
-| Redraw the app icons in `apps/web/public/` after changing the icon or the colour tokens | `bun apps/web/scripts/make-icons.mjs` |
-| Regenerate the committed API contract (`apps/web/src/api/generated/`) after changing API types | `bun run api:generate` |
 
 Health check: `curl http://127.0.0.1:4780/api/health`.
 
@@ -108,7 +141,7 @@ curl http://127.0.0.1:4780/api/artworks
 
 All under `/api`. Errors are `{ "code": "...", "field": "..." }`. The full contract is [apps/web/src/api/generated/openapi.json](apps/web/src/api/generated/openapi.json).
 
-Every request, reads and the web app included, must name a host the server answers to in `Host` and in every `X-Forwarded-Host` entry: `localhost`, an IP address, a `*.ts.net` or `*.local` name, or one listed in `DRAWTRAIL_ALLOWED_HOSTS`. Otherwise `403 { "code": "host_not_allowed" }`; this stops DNS rebinding. A request that changes something (any method but GET, HEAD and OPTIONS) and carries an `Origin` header is refused with `403 { "code": "foreign_origin" }` unless that origin's host and port are the request's `Host` or `X-Forwarded-Host`: a page of another site cannot post through the family's browser. Requests without `Origin` (curl, the iOS Shortcut, a replica) are not affected. See [ADR 0007](docs/adr/0007-profiles-and-secure-context.md).
+Every request, reads and the web app included, must name a host the server answers to in `Host` and in every `X-Forwarded-Host` entry: `localhost`, a loopback IP address (or LAN IPs when bound to a non-loopback `DRAWTRAIL_ADDR`), or one listed in `DRAWTRAIL_ALLOWED_HOSTS` (wildcard `*.local` is refused). Otherwise `403 { "code": "host_not_allowed" }`; this stops DNS rebinding. A request that changes something (any method but GET, HEAD and OPTIONS) and carries an `Origin` header is refused with `403 { "code": "foreign_origin" }` unless that origin's host and port are the request's `Host` or `X-Forwarded-Host`: a page of another site cannot post through the family's browser. Requests without `Origin` (curl, the iOS Shortcut, a replica) are not affected. See [ADR 0007](docs/adr/0007-profiles-and-secure-context.md) and [ADR 0015](docs/adr/0015-cloudflare-tunnel-and-access.md).
 
 | Endpoint | Purpose |
 |---|---|
@@ -118,12 +151,12 @@ Every request, reads and the web app included, must name a host the server answe
 | `PUT /profiles/{id}/pin` · `POST /profiles/{id}/verify-pin` | Set, change or remove an adult's PIN (4 to 8 digits); check one. Only `has_pin` is ever returned |
 | `GET /artworks?cursor=&limit=&artist=&sort=&favorite=&tag=&untagged=&group=` | The wall, without the trash. `sort=imported` (default, newest import first) or `created` (latest creation date first, unknown dates last as their own group). `tag` may repeat: a work must carry every tag named (labels, any case); `untagged=true` gives the works without tags. `group=tag` returns a row per tag and work, tag after tag by label and the works without tags last, each row with its `group_tag`; filters, sort and the cursor work as usual. Each work has its cover (hash, pixel size, thumbnail URL) and its `tag_ids` |
 | `GET /artworks/{id}` | One work with pages, assets, tags, story, comments and `duplicate_of` |
-| `POST /artworks` | Multipart `file` + `artist_id` (+ `origin`, + `on_duplicate`): a new one-page work, `201`. Up to 512 MB, streamed to disk. With `on_duplicate=skip`, when the artist already has a work outside the trash with exactly these bytes as a page image (`original` or, for a digital work, `render`), nothing is created and that work (the oldest) is answered with `200`: an upload that is retried makes one work. Absent or `keep`: a new work regardless |
+| `POST /artworks` | Multipart `file` + `artist_id` (+ `origin`, + `on_duplicate`): a new one-page work, `201`. Up to 512 MB locally (100 MB through Cloudflare Free), streamed to disk. With `on_duplicate=skip`, when the artist already has a work outside the trash with exactly these bytes as a page image (`original` or, for a digital work, `render`), nothing is created and that work (the oldest) is answered with `200`: an upload that is retried makes one work. Absent or `keep`: a new work regardless |
 | `PATCH /artworks/{id}` | Title, creation date and precision, medium, state, origin, artist, cover page, where the paper is and its size |
 | `DELETE /artworks/{id}` · `POST /artworks/{id}/restore` | Move to the trash; take back out |
 | `POST /artworks/{id}/pages` · `PUT /artworks/{id}/pages/order` | Add a page (multipart `file`, `label`, + `on_duplicate`), `201`; reorder all pages. With `on_duplicate=skip`, when a page of this work already has exactly these bytes as its image, nothing is added and the work is answered with `200`: a page that is retried is added once |
 | `PATCH /pages/{id}` · `DELETE /pages/{id}` | Page label; remove a page (not the last one) |
-| `PUT /pages/{id}/correction` · `DELETE …` | Set or reset the correction recipe: four corners and quarter turns |
+| `PUT /pages/{id}/correction` · `DELETE …` | Set or reset the correction recipe: four corners, quarter turns and optional RGB/R/G/B tone curves |
 | `GET /pages/{id}/thumb` · `/preview` | The page as shown: corrected when it has a recipe |
 | `POST /artworks/{id}/assets` · `DELETE /assets/{id}` | Attach a file (multipart `role` = `native_source`, `timelapse` or `audio`, + `file`); take it off |
 | `PUT /artworks/{id}/favorite` · `DELETE …` | The acting profile's favourite |
@@ -138,6 +171,7 @@ Every request, reads and the web app included, must name a host the server answe
 | `GET /media/{sha256}/original` | The imported bytes, with range support |
 | `GET /media/{sha256}/thumb` · `/preview` | JPEG derivatives (about 400 px and 2000 px), made on demand |
 | `GET /export?profile=` | The whole library as a ZIP download: `manifest.json` and `originals/<sha256>`. Adult profile only (header, or `profile` for a plain link) |
+| `GET /google-photos/status` · `POST /google-photos/auth/start` · `GET /google-photos/callback` · `POST /google-photos/disconnect` · `POST /google-photos/sessions` · `GET /google-photos/sessions/{id}` | Opt-in Google Photos Picker API integration (writer-only, in-memory OAuth tokens; [ADR 0016](docs/adr/0016-google-photos-picker-import.md)) |
 | `GET /sync/revision` · `GET /sync/snapshot` · `GET /sync/originals?after=&limit=` | For a replica: an opaque `revision` that changes with every change to the library's rows; a consistent copy of the database, without PIN hashes; every original's hash and size, paged |
 | `GET /sync/status` · `POST /sync/pull?wait=` | On a replica: state of the copy; pull now (`202`, or `200` with the outcome when `wait=true`). `409 not_a_replica` on a primary |
 
@@ -155,17 +189,28 @@ The server writes one line per API request to stderr: method, route pattern (nev
 
 HEIC thumbnails and previews need macOS (the server uses `/usr/bin/sips`); elsewhere HEIC files are stored and served but have no derivatives or pixel size. The size is read at upload with `sips -g` and the file's `irot` turn, without converting the picture. See ADR 0003.
 
-Settings (environment variables):
+### Settings (environment variables)
 
 | Variable | Default | Meaning |
 |---|---|---|
 | `DRAWTRAIL_LIBRARY` | `./library` | Library directory: database and media. Created if missing. The default is git-ignored; keep a real library outside the repository |
-| `DRAWTRAIL_ADDR` | `127.0.0.1:4780` | Address the server listens on. Loopback, with Tailscale Serve in front; `0.0.0.0:4780` opens it to the home network over plain HTTP ([trade-off](docs/DEPLOYMENT.md#2-one-address-for-every-device-tailscale-serve)) |
+| `DRAWTRAIL_ADDR` | `127.0.0.1:4780` | Address the server listens on. Loopback, with Cloudflare Tunnel in front; `0.0.0.0:4780` opens it to the home network over plain HTTP ([trade-off](docs/DEPLOYMENT.md#2-one-address-for-every-device-cloudflare-tunnel--access)) |
 | `DRAWTRAIL_ROLE` | `primary` | `primary`, or `replica`: a read-only copy of another server's library |
 | `DRAWTRAIL_PRIMARY_URL` | none | For a replica, required: the primary's address, `https://…` or `http://…` |
 | `DRAWTRAIL_SYNC_INTERVAL_SECS` | `300` | For a replica: seconds between pulls |
+| `DRAWTRAIL_CF_ACCESS_CLIENT_ID` | none | For a replica behind Cloudflare Access: service token Client ID (must be set with `DRAWTRAIL_CF_ACCESS_CLIENT_SECRET`, requires `https://` `DRAWTRAIL_PRIMARY_URL`) |
+| `DRAWTRAIL_CF_ACCESS_CLIENT_SECRET` | none | For a replica behind Cloudflare Access: service token Client Secret (keep `config.env` mode 600) |
+| `DRAWTRAIL_CF_ACCESS_TEAM` | none | Optional (recommended behind Cloudflare Access): Zero Trust team subdomain used to fetch JWKS and verify `Cf-Access-Jwt-Assertion` RS256 signatures (paired with `DRAWTRAIL_CF_ACCESS_AUD`) |
+| `DRAWTRAIL_CF_ACCESS_AUD` | none | Optional: Cloudflare Access Application Audience (AUD) tag for server-side JWT verification |
 | `DRAWTRAIL_WEB_DIR` | `apps/web/dist` if it exists | Directory with the built web app (`bun run build`). Served at `/` with `index.html` for the app's own routes; only `/assets/` is cached for good, the service worker, the manifest and the page are always asked for again. Without it the server is the API only |
-| `DRAWTRAIL_ALLOWED_HOSTS` | none | Host names the server answers to besides `localhost`, IP addresses, `*.ts.net` and `*.local`, comma-separated (for example a name on the home router). Others get `403 host_not_allowed` |
+| `DRAWTRAIL_ALLOWED_HOSTS` | none | Host names the server answers to besides `localhost` and loopback IPs (and LAN IPs when bound to a non-loopback address), comma-separated (for example `drawtrail.vitavision.dev` or a specific `<macname>.local`). Wildcard `*.local` is refused. Others get `403 host_not_allowed` |
+| `DRAWTRAIL_WRITER_EMAILS` | none | Optional comma-separated Cloudflare Access emails allowed to add or edit drawings on a primary. When set, all other visitors are strictly read-only (`403 read_only_access`, no trashed items or raw image/`native_source` originals); direct loopback stays writable |
+| `DRAWTRAIL_WRITER_SERVICE_TOKENS` | none | Optional comma-separated Cloudflare Access service token Client IDs with full write access |
+| `DRAWTRAIL_UPLOAD_SERVICE_TOKENS` | none | Optional comma-separated Cloudflare Access service token Client IDs allowed only to upload (`POST /api/artworks`, `POST /api/artworks/{id}/pages`, e.g. an iOS Shortcut) |
+| `DRAWTRAIL_REPLICA_SERVICE_TOKENS` | none | Optional comma-separated Cloudflare Access service token Client IDs allowed only to read `/api/sync/*` and `/api/media/{sha256}/original` (for the Mac mini replica) |
+| `DRAWTRAIL_GOOGLE_CLIENT_ID` | none | Optional Google Cloud OAuth Client ID enabling the in-app Google Photos Picker API (must be paired with `DRAWTRAIL_GOOGLE_CLIENT_SECRET`; [ADR 0016](docs/adr/0016-google-photos-picker-import.md)) |
+| `DRAWTRAIL_GOOGLE_CLIENT_SECRET` | none | Optional Google Cloud OAuth Client Secret (keep `config.env` mode 600) |
+| `DRAWTRAIL_GOOGLE_REDIRECT_URI` | derived from host | Optional explicit OAuth callback URI override for Google Photos Picker |
 | `DRAWTRAIL_SERVER` | `http://127.0.0.1:4780` | Where the dev web server proxies `/api` (it passes the browser's host on in `X-Forwarded-Host`, for the `Origin` check) |
 
 The scripts read `DRAWTRAIL_PREFIX` (where the service is installed; default `~/Library/Application Support/DrawTrail`), `DRAWTRAIL_KEEP_BACKUPS` (database snapshots kept by `update.sh`; default 10) and `DRAWTRAIL_KEEP_VERSIONS` (default 3).

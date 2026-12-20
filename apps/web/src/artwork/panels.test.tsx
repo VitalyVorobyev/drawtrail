@@ -5,13 +5,16 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
-import type { ArtworkDetail, PartialDate, Profile } from "../api/types";
+import type { ArtworkDetail, Library, PartialDate, Profile } from "../api/types";
+import { queryKeys } from "../api/queries";
 import { createQueryClient } from "../App";
 import { t } from "../messages";
 import { PinPad } from "../profile/PinPad";
 import { ProfileContext } from "../profile/ProfileContext";
 import { artist, detailOf, parent, work } from "../test/harness";
 import { resetToasts } from "../ui/toast";
+import { pageImage } from "../viewer/pageImage";
+import { Attachments } from "./Attachments";
 import { Comments } from "./Comments";
 import { DateEditor } from "./DateEditor";
 import { StoryPanel } from "./StoryPanel";
@@ -274,5 +277,74 @@ describe("Comments", () => {
       method: "POST",
       body: { text: "So much detail" },
     });
+  });
+});
+
+describe("Attachments and pageImage read-only privacy", () => {
+  const baseDetail = detailOf(work("w1"));
+  const withFiles: ArtworkDetail = {
+    ...baseDetail,
+    assets: [
+      {
+        id: "asset-project",
+        role: "native_source",
+        sha256: "a".repeat(64),
+        mime_type: "application/octet-stream",
+        size_bytes: 1200,
+        original_filename: "sketch.procreate",
+        width: null,
+        height: null,
+        imported_by: artist.id,
+        imported_at: "2026-02-01T10:00:00Z",
+        original_url: `/api/media/${"a".repeat(64)}/original`,
+        thumbnail_url: null,
+        preview_url: null,
+        duplicate_of: [],
+      },
+      {
+        id: "asset-timelapse",
+        role: "timelapse",
+        sha256: "b".repeat(64),
+        mime_type: "video/mp4",
+        size_bytes: 4000,
+        original_filename: "making.mp4",
+        width: null,
+        height: null,
+        imported_by: artist.id,
+        imported_at: "2026-02-01T10:00:00Z",
+        original_url: `/api/media/${"b".repeat(64)}/original`,
+        thumbnail_url: null,
+        preview_url: null,
+        duplicate_of: [],
+      },
+    ],
+  };
+
+  test("hides remove buttons when readOnly and hides project files for read-only visitors", () => {
+    const client = createQueryClient();
+    const guestLibrary: Library = {
+      id: "lib-1",
+      name: "DrawTrail",
+      role: "primary",
+      can_write: false,
+      google_photos_enabled: false,
+      replica: null,
+    };
+    client.setQueryData(queryKeys.library, guestLibrary);
+    render(
+      <QueryClientProvider client={client}>
+        <Attachments detail={withFiles} readOnly />
+      </QueryClientProvider>,
+    );
+    expect(screen.queryByText("sketch.procreate")).toBeNull();
+    expect(screen.getByText("making.mp4")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: t("files.remove", { name: "making.mp4" }) })).toBeNull();
+    expect(screen.queryByRole("button", { name: t("files.remove", { name: "sketch.procreate" }) })).toBeNull();
+  });
+
+  test("pageImage omits raw originalUrl when allowOriginal is false", () => {
+    const page = baseDetail.pages[0]!;
+    expect(pageImage(page)?.originalUrl).toBeTruthy();
+    expect(pageImage(page, { allowOriginal: false })?.originalUrl).toBeNull();
   });
 });

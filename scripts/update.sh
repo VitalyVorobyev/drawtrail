@@ -15,6 +15,7 @@
 # changed the database layout before failing cannot be undone by the old program alone:
 # the message then names the snapshot to put back. See docs/DEPLOYMENT.md.
 set -euo pipefail
+umask 077
 
 # shellcheck source=scripts/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -63,9 +64,11 @@ backup=""
 if [ -f "$library/drawtrail.sqlite" ]; then
   backups="$(dirname "$library")/backups"
   mkdir -p "$backups"
+  chmod 700 "$backups"
   backup="$backups/drawtrail-$(date +%Y%m%d-%H%M%S).sqlite"
   DRAWTRAIL_LIBRARY="$library" "$(built_binary)" snapshot --out "$backup" >/dev/null \
     || die "could not snapshot the database; nothing was changed"
+  chmod 600 "$backup"
   say "database snapshot: $backup"
   count=0
   while IFS= read -r old; do

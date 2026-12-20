@@ -771,6 +771,11 @@ fn openapi_document_describes_every_route() {
             "/api/assets/{id}",
             "/api/comments/{id}",
             "/api/export",
+            "/api/google-photos/auth/start",
+            "/api/google-photos/disconnect",
+            "/api/google-photos/sessions",
+            "/api/google-photos/sessions/{id}",
+            "/api/google-photos/status",
             "/api/health",
             "/api/library",
             "/api/media/{sha256}/original",
@@ -973,20 +978,21 @@ async fn add_profile_with(state: &AppState, headers: &[(&str, &str)]) -> Reply {
 #[tokio::test]
 async fn writes_from_a_page_of_another_site_are_refused() {
     let dir = TempDir::new().unwrap();
-    let state = open(&dir).await;
-    let host = "studio.example.ts.net";
+    let mut state = open(&dir).await;
+    state.allowed_hosts = drawtrail_server::hosts::AllowedHosts::parse("studio.example.dev");
+    let host = "studio.example.dev";
 
-    // The app itself, through Tailscale Serve: same origin.
+    // The app itself, through a reverse proxy / Cloudflare Tunnel: same origin.
     for headers in [
-        vec![("host", host), ("origin", "https://studio.example.ts.net")],
+        vec![("host", host), ("origin", "https://studio.example.dev")],
         vec![
-            ("host", "studio.example.ts.net:443"),
-            ("origin", "https://studio.example.ts.net"),
+            ("host", "studio.example.dev:443"),
+            ("origin", "https://studio.example.dev"),
         ],
         vec![
             ("host", "127.0.0.1:4780"),
             ("x-forwarded-host", host),
-            ("origin", "https://Studio.Example.ts.net"),
+            ("origin", "https://Studio.Example.dev"),
         ],
         // The dev server's proxy (apps/web/vite.config.ts).
         vec![
@@ -1005,12 +1011,9 @@ async fn writes_from_a_page_of_another_site_are_refused() {
 
     for headers in [
         vec![("host", host), ("origin", "https://elsewhere.example")],
-        vec![
-            ("host", host),
-            ("origin", "http://studio.example.ts.net:8080"),
-        ],
+        vec![("host", host), ("origin", "http://studio.example.dev:8080")],
         vec![("host", host), ("origin", "null")],
-        vec![("origin", "https://studio.example.ts.net")],
+        vec![("origin", "https://studio.example.dev")],
         vec![
             ("host", "127.0.0.1:4780"),
             ("x-forwarded-host", "localhost:5173"),
@@ -1089,10 +1092,16 @@ async fn requests_to_a_name_the_server_does_not_answer_to_are_refused() {
     // A proxy that forwards a foreign name is refused as well, even with an allowed Host.
     let forwarded = Request::get("/api/profiles")
         .header(header::HOST, "127.0.0.1:4780")
-        .header("x-forwarded-host", "studio.example.ts.net, evil.example")
+        .header("x-forwarded-host", "macbook.local, evil.example")
         .body(Body::empty())
         .unwrap();
     refused(send(&state, forwarded).await);
+    // `.ts.net` is no longer allowed by default (ADR 0015).
+    let tailscale = Request::get("/api/health")
+        .header(header::HOST, "studio.example.ts.net")
+        .body(Body::empty())
+        .unwrap();
+    refused(send(&state, tailscale).await);
     // No host at all (HTTP/1.0) says nothing about where the request was meant to go.
     let response = drawtrail_server::app(state.clone())
         .oneshot(Request::get("/api/health").body(Body::empty()).unwrap())
@@ -1100,20 +1109,20 @@ async fn requests_to_a_name_the_server_does_not_answer_to_are_refused() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
 
-    // The names it does answer to.
-    for host in [
-        "127.0.0.1:4780",
-        "localhost:5173",
-        "[::1]:4780",
-        "192.168.1.20:4780",
-        "studio.example.ts.net",
-        "macbook.local:4780",
-    ] {
+    // The names it does answer to on loopback bind (no LAN IPs or wildcard `*.local`).
+    for host in ["127.0.0.1:4780", "localhost:5173", "[::1]:4780"] {
         let read = Request::get("/api/health")
             .header(header::HOST, host)
             .body(Body::empty())
             .unwrap();
         send(&state, read).await.expect(StatusCode::OK);
+    }
+    for host in ["192.168.1.20:4780", "macbook.local:4780", "evil.local:4780"] {
+        let read = Request::get("/api/health")
+            .header(header::HOST, host)
+            .body(Body::empty())
+            .unwrap();
+        refused(send(&state, read).await);
     }
     assert_eq!(
         get(&state, "/api/profiles")
@@ -1311,4 +1320,767 @@ async fn concurrent_retries_of_a_page_with_skip_add_one_page() {
     );
     state.derivatives.idle().await;
     assert_eq!(files_under(&dir.path().join("staging")).len(), 0);
+}
+
+#[tokio::test]
+async fn restricted_primary_allows_only_configured_writers_and_loopback() {
+    use axum::extract::ConnectInfo;
+    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+    use drawtrail_server::cf_jwt::{CfAccessVerifier, RsaJwk};
+    use ring::{
+        rand::SystemRandom,
+        signature::{RSA_PKCS1_SHA256, RsaKeyPair},
+    };
+    use std::net::SocketAddr;
+
+    let dir = TempDir::new().unwrap();
+    let mut state = open(&dir).await;
+    state.allowed_hosts = drawtrail_server::hosts::AllowedHosts::parse("drawtrail.example.dev");
+    state.write_access = drawtrail_server::access::WriteAccess::from_all_lists(
+        "parent@example.com, artist@example.com",
+        "shortcut-token-1",
+        "upload-token-1",
+        "replica-token-2",
+    );
+    let live_work = upload(&state, &png(20, 20)).await;
+    let artwork_id = id(&live_work);
+    let live_image_sha = live_work["pages"][0]["assets"][0]["sha256"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let live_audio = post_file(
+        &state,
+        &format!("/api/artworks/{artwork_id}/assets"),
+        &[("role", "audio")],
+        "story.wav",
+        &wav(2),
+    )
+    .await
+    .expect(StatusCode::CREATED);
+    let live_audio_sha = live_audio["sha256"].as_str().unwrap().to_owned();
+    let mut video = b"\0\0\0\x18ftypisom\0\0\x02\0isomiso2".to_vec();
+    video.extend_from_slice(&[7; 200]);
+    let live_timelapse = post_file(
+        &state,
+        &format!("/api/artworks/{artwork_id}/assets"),
+        &[("role", "timelapse")],
+        "t.mp4",
+        &video,
+    )
+    .await
+    .expect(StatusCode::CREATED);
+    let live_timelapse_sha = live_timelapse["sha256"].as_str().unwrap().to_owned();
+    let live_project = post_file(
+        &state,
+        &format!("/api/artworks/{artwork_id}/assets"),
+        &[("role", "native_source")],
+        "proj.bin",
+        b"opaque project bytes",
+    )
+    .await
+    .expect(StatusCode::CREATED);
+    let live_project_sha = live_project["sha256"].as_str().unwrap().to_owned();
+
+    // A trashed artwork with its own unique image bytes.
+    let trashed_work = upload(&state, &png(23, 29)).await;
+    let trashed_id = id(&trashed_work);
+    let trashed_page_id = id(&trashed_work["pages"][0]);
+    let trashed_sha = trashed_work["pages"][0]["assets"][0]["sha256"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    call(
+        &state,
+        Method::DELETE,
+        &format!("/api/artworks/{trashed_id}"),
+        None,
+        None,
+    )
+    .await
+    .expect(StatusCode::OK);
+
+    let refused = |reply: Reply| reply.expect_error(StatusCode::FORBIDDEN, "read_only_access");
+
+    let send_as = |method: Method, uri: &str, headers: &[(&str, &str)], body: Option<Value>| {
+        let mut req = Request::builder().method(method).uri(uri);
+        for (name, value) in headers {
+            req = req.header(*name, *value);
+        }
+        let body = match body {
+            Some(value) => {
+                req = req.header(header::CONTENT_TYPE, "application/json");
+                Body::from(value.to_string())
+            }
+            None => Body::empty(),
+        };
+        send(&state, req.body(body).unwrap())
+    };
+
+    // Read-only visitor: can browse live works and derivatives, cannot mutate, read export/trash/sync,
+    // see trashed works/media, or download raw image/project originals.
+    let guest = [
+        ("host", "drawtrail.example.dev"),
+        ("cf-access-authenticated-user-email", "guest@example.com"),
+    ];
+    let guest_lib = send_as(Method::GET, "/api/library", &guest, None).await;
+    assert_eq!(guest_lib.status, StatusCode::OK);
+    assert_eq!(
+        guest_lib.headers.get(header::CACHE_CONTROL).unwrap(),
+        "private, no-store"
+    );
+    assert_eq!(
+        guest_lib
+            .headers
+            .get(header::X_CONTENT_TYPE_OPTIONS)
+            .unwrap(),
+        "nosniff"
+    );
+    assert_eq!(
+        guest_lib.headers.get(header::X_FRAME_OPTIONS).unwrap(),
+        "DENY"
+    );
+    assert_eq!(
+        guest_lib.headers.get(header::REFERRER_POLICY).unwrap(),
+        "no-referrer"
+    );
+    assert_eq!(guest_lib.json()["role"], "primary");
+    assert_eq!(guest_lib.json()["can_write"], false);
+
+    // JSON endpoints default to `private, no-store` and baseline CSP.
+    for uri in ["/api/artworks", "/api/tags", "/api/profiles"] {
+        let reply = send_as(Method::GET, uri, &guest, None).await;
+        reply.expect(StatusCode::OK);
+        assert_eq!(
+            reply.headers.get(header::CACHE_CONTROL).unwrap(),
+            "private, no-store",
+            "{uri}"
+        );
+        assert_eq!(
+            reply.headers.get(header::CONTENT_SECURITY_POLICY).unwrap(),
+            "default-src 'none'; frame-ancestors 'none'",
+            "{uri}"
+        );
+    }
+    // Live derivatives, audio, and timelapse remain accessible to read-only visitors.
+    send_as(
+        Method::GET,
+        &format!("/api/media/{live_image_sha}/thumb"),
+        &guest,
+        None,
+    )
+    .await
+    .expect(StatusCode::OK);
+    send_as(
+        Method::GET,
+        &format!("/api/media/{live_image_sha}/preview"),
+        &guest,
+        None,
+    )
+    .await
+    .expect(StatusCode::OK);
+    send_as(
+        Method::GET,
+        &format!("/api/media/{live_audio_sha}/original"),
+        &guest,
+        None,
+    )
+    .await
+    .expect(StatusCode::OK);
+    send_as(
+        Method::GET,
+        &format!("/api/media/{live_timelapse_sha}/original"),
+        &guest,
+        None,
+    )
+    .await
+    .expect(StatusCode::OK);
+    // Raw image originals (EXIF/GPS) and native_source project files are blocked for read-only visitors.
+    refused(
+        send_as(
+            Method::GET,
+            &format!("/api/media/{live_image_sha}/original"),
+            &guest,
+            None,
+        )
+        .await,
+    );
+    refused(
+        send_as(
+            Method::GET,
+            &format!("/api/media/{live_project_sha}/original"),
+            &guest,
+            None,
+        )
+        .await,
+    );
+    // Trashed artwork details, comments, story revisions, page derivatives, and trashed-only media return 404.
+    for uri in [
+        format!("/api/artworks/{trashed_id}"),
+        format!("/api/artworks/{trashed_id}/comments"),
+        format!("/api/artworks/{trashed_id}/story/revisions"),
+        format!("/api/pages/{trashed_page_id}/thumb"),
+        format!("/api/pages/{trashed_page_id}/preview"),
+        format!("/api/media/{trashed_sha}/thumb"),
+        format!("/api/media/{trashed_sha}/preview"),
+        format!("/api/media/{trashed_sha}/original"),
+    ] {
+        send_as(Method::GET, &uri, &guest, None)
+            .await
+            .expect_error(StatusCode::NOT_FOUND, "not_found");
+    }
+
+    // Forged `Cf-Access-Client-Id` alongside a read-only email MUST NOT bypass `/api/sync/*`.
+    let guest_with_forged_token = [
+        ("host", "drawtrail.example.dev"),
+        ("cf-access-authenticated-user-email", "guest@example.com"),
+        ("cf-access-client-id", "replica-token-2"),
+    ];
+    for uri in [
+        "/api/sync/snapshot",
+        "/api/sync/originals",
+        "/api/sync/revision",
+    ] {
+        refused(send_as(Method::GET, uri, &guest_with_forged_token, None).await);
+    }
+
+    // Unknown service token is refused on `/api/sync/*`.
+    let unknown_token = [
+        ("host", "drawtrail.example.dev"),
+        ("cf-access-client-id", "unknown-token"),
+    ];
+    refused(send_as(Method::GET, "/api/sync/snapshot", &unknown_token, None).await);
+    refused(send_as(Method::GET, "/api/sync/originals", &unknown_token, None).await);
+
+    for (method, uri, body) in [
+        (
+            Method::POST,
+            "/api/profiles",
+            Some(json!({ "display_name": "Guest", "kind": "child" })),
+        ),
+        (
+            Method::PUT,
+            &format!("/api/artworks/{artwork_id}/favorite"),
+            None,
+        ),
+        (
+            Method::POST,
+            &format!("/api/artworks/{artwork_id}/comments"),
+            Some(json!({ "text": "Nice!" })),
+        ),
+        (Method::GET, "/api/export", None),
+        (Method::GET, "/api/trash", None),
+        (Method::GET, "/api/sync/revision", None),
+        (Method::GET, "/api/sync/snapshot", None),
+    ] {
+        refused(send_as(method, uri, &guest, body).await);
+    }
+
+    // Upload by read-only visitor is refused before storing anything.
+    let artist = default_profile(&state).await;
+    let mut upload_req = upload_request(multipart(
+        &[("artist_id", &artist)],
+        Some(("guest.png", &png(8, 8))),
+    ));
+    upload_req
+        .headers_mut()
+        .insert("host", "drawtrail.example.dev".parse().unwrap());
+    upload_req.headers_mut().insert(
+        "cf-access-authenticated-user-email",
+        "guest@example.com".parse().unwrap(),
+    );
+    refused(send(&state, upload_req).await);
+
+    // Configured writer (case-insensitive email): full access including raw originals and sandbox headers.
+    let parent = [
+        ("host", "drawtrail.example.dev"),
+        ("cf-access-authenticated-user-email", "Parent@Example.com"),
+    ];
+    assert_eq!(
+        send_as(Method::GET, "/api/library", &parent, None)
+            .await
+            .json()["can_write"],
+        true
+    );
+    let proj_dl = send_as(
+        Method::GET,
+        &format!("/api/media/{live_project_sha}/original"),
+        &parent,
+        None,
+    )
+    .await;
+    assert_eq!(proj_dl.status, StatusCode::OK);
+    assert_eq!(
+        proj_dl
+            .headers
+            .get(header::CONTENT_SECURITY_POLICY)
+            .unwrap(),
+        "default-src 'none'; sandbox; frame-ancestors 'none'"
+    );
+    assert_eq!(
+        proj_dl.headers.get(header::CONTENT_DISPOSITION).unwrap(),
+        "attachment"
+    );
+    send_as(
+        Method::POST,
+        "/api/profiles",
+        &parent,
+        Some(json!({ "display_name": "Writer", "kind": "child" })),
+    )
+    .await
+    .expect(StatusCode::CREATED);
+    send_as(Method::GET, "/api/trash", &parent, None)
+        .await
+        .expect(StatusCode::OK);
+    send_as(Method::GET, "/api/export", &parent, None)
+        .await
+        .expect(StatusCode::OK);
+    send_as(
+        Method::GET,
+        &format!("/api/artworks/{trashed_id}"),
+        &parent,
+        None,
+    )
+    .await
+    .expect(StatusCode::OK);
+
+    // Configured writer service token: full write access.
+    let writer_token = [
+        ("host", "drawtrail.example.dev"),
+        ("cf-access-client-id", "shortcut-token-1"),
+    ];
+    assert_eq!(
+        send_as(Method::GET, "/api/library", &writer_token, None)
+            .await
+            .json()["can_write"],
+        true
+    );
+    send_as(
+        Method::POST,
+        "/api/profiles",
+        &writer_token,
+        Some(json!({ "display_name": "Shortcut", "kind": "child" })),
+    )
+    .await
+    .expect(StatusCode::CREATED);
+
+    // Upload-only service token (iPhone Shortcut): can upload artworks and pages, nothing else.
+    let upload_token = [
+        ("host", "drawtrail.example.dev"),
+        ("cf-access-client-id", "upload-token-1"),
+    ];
+    assert_eq!(
+        send_as(Method::GET, "/api/library", &upload_token, None)
+            .await
+            .json()["can_write"],
+        false
+    );
+    let mut shortcut_upload = upload_request(multipart(
+        &[("artist_id", &artist)],
+        Some(("shortcut.png", &png(9, 9))),
+    ));
+    shortcut_upload
+        .headers_mut()
+        .insert("host", "drawtrail.example.dev".parse().unwrap());
+    shortcut_upload
+        .headers_mut()
+        .insert("cf-access-client-id", "upload-token-1".parse().unwrap());
+    let created_id = id(&send(&state, shortcut_upload)
+        .await
+        .expect(StatusCode::CREATED));
+    let mut shortcut_page = upload_to(
+        &format!("/api/artworks/{created_id}/pages"),
+        multipart(&[], Some(("page2.png", &png(10, 10)))),
+    );
+    shortcut_page
+        .headers_mut()
+        .insert("host", "drawtrail.example.dev".parse().unwrap());
+    shortcut_page
+        .headers_mut()
+        .insert("cf-access-client-id", "upload-token-1".parse().unwrap());
+    send(&state, shortcut_page)
+        .await
+        .expect(StatusCode::CREATED);
+    for (method, uri, body) in [
+        (
+            Method::POST,
+            "/api/profiles",
+            Some(json!({ "display_name": "Nope", "kind": "child" })),
+        ),
+        (Method::DELETE, &format!("/api/artworks/{created_id}"), None),
+        (Method::POST, "/api/trash/empty", Some(json!({}))),
+        (Method::GET, "/api/export", None),
+        (Method::GET, "/api/sync/snapshot", None),
+    ] {
+        refused(send_as(method, uri, &upload_token, body).await);
+    }
+
+    // Configured replica service token: can sync & fetch raw originals (including trashed), nothing else.
+    let replica_token = [
+        ("host", "drawtrail.example.dev"),
+        ("cf-access-client-id", "replica-token-2"),
+    ];
+    assert_eq!(
+        send_as(Method::GET, "/api/library", &replica_token, None)
+            .await
+            .json()["can_write"],
+        false
+    );
+    send_as(Method::GET, "/api/sync/revision", &replica_token, None)
+        .await
+        .expect(StatusCode::OK);
+    send_as(Method::GET, "/api/sync/originals", &replica_token, None)
+        .await
+        .expect(StatusCode::OK);
+    send_as(Method::GET, "/api/sync/snapshot", &replica_token, None)
+        .await
+        .expect(StatusCode::OK);
+    send_as(
+        Method::GET,
+        &format!("/api/media/{trashed_sha}/original"),
+        &replica_token,
+        None,
+    )
+    .await
+    .expect(StatusCode::OK);
+    refused(
+        send_as(
+            Method::POST,
+            "/api/profiles",
+            &replica_token,
+            Some(json!({ "display_name": "Nope", "kind": "child" })),
+        )
+        .await,
+    );
+    refused(send_as(Method::GET, "/api/export", &replica_token, None).await);
+    refused(send_as(Method::GET, "/api/trash", &replica_token, None).await);
+
+    // Direct loopback without Cloudflare headers: stays writable.
+    let local = [("host", "127.0.0.1:4780")];
+    assert_eq!(
+        send_as(Method::GET, "/api/library", &local, None)
+            .await
+            .json()["can_write"],
+        true
+    );
+    send_as(
+        Method::POST,
+        "/api/profiles",
+        &local,
+        Some(json!({ "display_name": "Local", "kind": "child" })),
+    )
+    .await
+    .expect(StatusCode::CREATED);
+
+    // Non-loopback TCP peer spoofing `Host: 127.0.0.1:4780` is treated as read-only.
+    let mut spoofed_peer = Request::get("/api/library")
+        .header(header::HOST, "127.0.0.1:4780")
+        .body(Body::empty())
+        .unwrap();
+    spoofed_peer
+        .extensions_mut()
+        .insert(ConnectInfo(SocketAddr::from(([192, 168, 1, 50], 12345))));
+    assert_eq!(send(&state, spoofed_peer).await.json()["can_write"], false);
+    let mut spoofed_write = Request::post("/api/profiles")
+        .header(header::HOST, "127.0.0.1:4780")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            json!({ "display_name": "Spoof", "kind": "child" }).to_string(),
+        ))
+        .unwrap();
+    spoofed_write
+        .extensions_mut()
+        .insert(ConnectInfo(SocketAddr::from(([192, 168, 1, 50], 12345))));
+    refused(send(&state, spoofed_write).await);
+
+    // JWT-enabled primary: fails closed with 401 on missing/invalid JWT; trusts verified claims over raw headers.
+    let pair = RsaKeyPair::from_pkcs8(include_bytes!("common/test_rsa_2048.pk8")).unwrap();
+    let jwk = RsaJwk::from_pkcs1_der("k1", pair.public().as_ref()).unwrap();
+    let issuer = "https://family.cloudflareaccess.com";
+    let aud = "test-aud";
+    let sign = |payload: Value| {
+        let h = URL_SAFE_NO_PAD
+            .encode(serde_json::to_vec(&json!({ "alg": "RS256", "kid": "k1" })).unwrap());
+        let p = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&payload).unwrap());
+        let input = format!("{h}.{p}");
+        let mut sig = vec![0u8; pair.public().modulus_len()];
+        pair.sign(
+            &RSA_PKCS1_SHA256,
+            &SystemRandom::new(),
+            input.as_bytes(),
+            &mut sig,
+        )
+        .unwrap();
+        format!("{input}.{}", URL_SAFE_NO_PAD.encode(sig))
+    };
+    let exp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        + 300;
+    state.cf_access = Some(std::sync::Arc::new(CfAccessVerifier::with_static_keys(
+        issuer.to_owned(),
+        aud.to_owned(),
+        vec![jwk],
+    )));
+    let send_as = |method: Method, uri: &str, headers: &[(&str, &str)], body: Option<Value>| {
+        let mut req = Request::builder().method(method).uri(uri);
+        for (name, value) in headers {
+            req = req.header(*name, *value);
+        }
+        let body = match body {
+            Some(value) => {
+                req = req.header(header::CONTENT_TYPE, "application/json");
+                Body::from(value.to_string())
+            }
+            None => Body::empty(),
+        };
+        send(&state, req.body(body).unwrap())
+    };
+
+    // Missing or invalid JWT on proxied request -> 401 auth_required.
+    send_as(
+        Method::GET,
+        "/api/library",
+        &[("host", "drawtrail.example.dev")],
+        None,
+    )
+    .await
+    .expect_error(StatusCode::UNAUTHORIZED, "auth_required");
+    send_as(
+        Method::GET,
+        "/api/library",
+        &[
+            ("host", "drawtrail.example.dev"),
+            ("cf-access-jwt-assertion", "bad.jwt.value"),
+        ],
+        None,
+    )
+    .await
+    .expect_error(StatusCode::UNAUTHORIZED, "auth_required");
+
+    // Valid JWT for parent grants write access even without raw email header.
+    let parent_jwt = sign(json!({
+        "iss": issuer,
+        "aud": aud,
+        "exp": exp,
+        "email": "parent@example.com"
+    }));
+    assert_eq!(
+        send_as(
+            Method::GET,
+            "/api/library",
+            &[
+                ("host", "drawtrail.example.dev"),
+                ("cf-access-jwt-assertion", &parent_jwt),
+            ],
+            None,
+        )
+        .await
+        .json()["can_write"],
+        true
+    );
+
+    // Valid JWT for guest overrides a spoofed raw `Cf-Access-Authenticated-User-Email: parent@example.com`.
+    let guest_jwt = sign(json!({
+        "iss": issuer,
+        "aud": aud,
+        "exp": exp,
+        "email": "guest@example.com"
+    }));
+    assert_eq!(
+        send_as(
+            Method::GET,
+            "/api/library",
+            &[
+                ("host", "drawtrail.example.dev"),
+                ("cf-access-authenticated-user-email", "parent@example.com"),
+                ("cf-access-jwt-assertion", &guest_jwt),
+            ],
+            None,
+        )
+        .await
+        .json()["can_write"],
+        false
+    );
+
+    // Valid JWT for replica service token (`common_name`) allows `/api/sync/revision`.
+    let replica_jwt = sign(json!({
+        "iss": issuer,
+        "aud": aud,
+        "exp": exp,
+        "common_name": "replica-token-2"
+    }));
+    send_as(
+        Method::GET,
+        "/api/sync/revision",
+        &[
+            ("host", "drawtrail.example.dev"),
+            ("cf-access-jwt-assertion", &replica_jwt),
+        ],
+        None,
+    )
+    .await
+    .expect(StatusCode::OK);
+
+    // Direct loopback without CF headers continues to work without a JWT.
+    assert_eq!(
+        send_as(Method::GET, "/api/library", &local, None)
+            .await
+            .json()["can_write"],
+        true
+    );
+}
+
+/// Builds a synthetic JPEG carrying an EXIF APP1 `DateTimeOriginal` tag (big-endian, like iPhones).
+fn jpeg_with_exif_date(exif_dt: &str) -> Vec<u8> {
+    let mut raw = Vec::new();
+    let img = image::RgbImage::from_pixel(4, 4, image::Rgb([120, 140, 160]));
+    img.write_to(
+        &mut std::io::Cursor::new(&mut raw),
+        image::ImageFormat::Jpeg,
+    )
+    .unwrap();
+    let mut dt = exif_dt.as_bytes().to_vec();
+    dt.push(0);
+    // Big-endian TIFF: header(8) + IFD0(2+12+4=18 -> 26) + ExifIFD(2+12+4=18 -> 44) + dt
+    let mut tiff = b"MM".to_vec();
+    tiff.extend_from_slice(&42u16.to_be_bytes());
+    tiff.extend_from_slice(&8u32.to_be_bytes());
+    // IFD0: 1 entry (ExifIFD pointer at 26)
+    tiff.extend_from_slice(&1u16.to_be_bytes());
+    tiff.extend_from_slice(&0x8769u16.to_be_bytes());
+    tiff.extend_from_slice(&4u16.to_be_bytes());
+    tiff.extend_from_slice(&1u32.to_be_bytes());
+    tiff.extend_from_slice(&26u32.to_be_bytes());
+    tiff.extend_from_slice(&0u32.to_be_bytes());
+    // ExifIFD: 1 entry (DateTimeOriginal at 44)
+    tiff.extend_from_slice(&1u16.to_be_bytes());
+    tiff.extend_from_slice(&0x9003u16.to_be_bytes());
+    tiff.extend_from_slice(&2u16.to_be_bytes());
+    tiff.extend_from_slice(&(dt.len() as u32).to_be_bytes());
+    tiff.extend_from_slice(&44u32.to_be_bytes());
+    tiff.extend_from_slice(&0u32.to_be_bytes());
+    tiff.extend_from_slice(&dt);
+
+    let mut payload = b"Exif\0\0".to_vec();
+    payload.extend_from_slice(&tiff);
+    let seg_len = u16::try_from(payload.len() + 2).unwrap();
+    let mut out = raw[..2].to_vec();
+    out.extend_from_slice(&[0xff, 0xe1]);
+    out.extend_from_slice(&seg_len.to_be_bytes());
+    out.extend_from_slice(&payload);
+    out.extend_from_slice(&raw[2..]);
+    out
+}
+
+#[tokio::test]
+async fn exif_capture_date_is_saved_on_import_and_backfilled_without_overwriting() {
+    let dir = TempDir::new().unwrap();
+    let state = open(&dir).await;
+    let artist = default_profile(&state).await;
+
+    // 1. JPEG with EXIF DateTimeOriginal auto-fills created_date and capture_metadata.
+    let exif_jpg = jpeg_with_exif_date("2024:07:15 14:30:00");
+    let created = send(
+        &state,
+        upload_request(multipart(
+            &[("artist_id", &artist)],
+            Some(("photo.jpg", &exif_jpg)),
+        )),
+    )
+    .await
+    .expect(StatusCode::CREATED);
+    assert_eq!(
+        created["created_date"],
+        json!({ "value": "2024-07-15", "precision": "day" })
+    );
+    let exif_work_id = id(&created);
+    let stored_meta: Option<String> =
+        sqlx::query_scalar("SELECT capture_metadata FROM media_asset WHERE page_id = ?1 LIMIT 1")
+            .bind(created["pages"][0]["id"].as_str().unwrap())
+            .fetch_one(&state.db)
+            .await
+            .unwrap();
+    let stored_meta: Value = serde_json::from_str(&stored_meta.expect("capture metadata")).unwrap();
+    assert_eq!(stored_meta["source"], "exif");
+    assert_eq!(stored_meta["date"], "2024-07-15");
+    assert_eq!(stored_meta["taken_at"], "2024-07-15T14:30:00");
+
+    // Date remains editable / clearable to unknown.
+    let cleared = call(
+        &state,
+        Method::PATCH,
+        &format!("/api/artworks/{exif_work_id}"),
+        None,
+        Some(json!({ "created_date": { "value": null, "precision": "unknown" } })),
+    )
+    .await
+    .expect(StatusCode::OK);
+    assert_eq!(
+        cleared["created_date"],
+        json!({ "value": null, "precision": "unknown" })
+    );
+
+    // 2. PNG without EXIF stays unknown (import time is never used).
+    let plain = upload(&state, &png(6, 6)).await;
+    assert_eq!(
+        plain["created_date"],
+        json!({ "value": null, "precision": "unknown" })
+    );
+
+    // 3. Simulate pre-EXIF library rows: one undated, one already set to year 2022.
+    let dated_jpg = jpeg_with_exif_date("2024:03:11 09:00:00");
+    let dated = send(
+        &state,
+        upload_request(multipart(
+            &[("artist_id", &artist)],
+            Some(("old.jpg", &dated_jpg)),
+        )),
+    )
+    .await
+    .expect(StatusCode::CREATED);
+    let dated_id = id(&dated);
+    call(
+        &state,
+        Method::PATCH,
+        &format!("/api/artworks/{dated_id}"),
+        None,
+        Some(json!({ "created_date": { "value": "2022", "precision": "year" } })),
+    )
+    .await
+    .expect(StatusCode::OK);
+    sqlx::query("UPDATE media_asset SET capture_metadata = NULL")
+        .execute(&state.db)
+        .await
+        .unwrap();
+    state.close().await;
+
+    // Run backfill-dates: populates both assets' metadata, dates only the unknown artwork.
+    let (report, ok) =
+        drawtrail_server::cli::run(drawtrail_server::cli::Command::BackfillDates, dir.path()).await;
+    assert!(ok, "{report}");
+    assert_eq!(report["assets_updated"], 2);
+    assert_eq!(report["artworks_dated"], 1);
+
+    // Re-running is a no-op.
+    let (again, ok) =
+        drawtrail_server::cli::run(drawtrail_server::cli::Command::BackfillDates, dir.path()).await;
+    assert!(ok, "{again}");
+    assert_eq!(again["assets_updated"], 0);
+    assert_eq!(again["artworks_dated"], 0);
+
+    let reopened = open(&dir).await;
+    assert_eq!(
+        get(&reopened, &format!("/api/artworks/{exif_work_id}"))
+            .await
+            .json()["created_date"],
+        json!({ "value": "2024-07-15", "precision": "day" })
+    );
+    assert_eq!(
+        get(&reopened, &format!("/api/artworks/{dated_id}"))
+            .await
+            .json()["created_date"],
+        json!({ "value": "2022", "precision": "year" })
+    );
+    reopened.close().await;
 }

@@ -38,14 +38,14 @@ The Studio, with tags, is the product. What comes after it is decided from real 
 
 | ID | Question | Done when |
 |---|---|---|
-| M0-S1 | What does iOS Safari actually upload from a file input: HEIC or JPEG? Do real iPhone HEIC files (rotated, Display P3) come out right through the `sips` fallback of ADR 0003? | A note in ADR 0003, tested with a phone over Tailscale |
-| M1-S1 | Does audio recording work on the phone without HTTPS (file input with capture), or is a secure context required? | Recorded on a real phone; result decides whether M1-9 needs the Tailscale address. With Tailscale Serve in the plan this may not matter |
+| M0-S1 | What does iOS Safari actually upload from a file input: HEIC or JPEG? Do real iPhone HEIC files (rotated, Display P3) come out right through the `sips` fallback of ADR 0003? | A note in ADR 0003, tested with a phone over HTTPS |
+| M1-S1 | Does audio recording work on the phone without HTTPS (file input with capture), or is a secure context required? | Recorded on a real phone; result decides whether M1-9 needs the HTTPS address. With Cloudflare Tunnel in the plan this may not matter |
 
 ## 1. First installation on the MacBook
 
 | ID | Goal | Done when |
 |---|---|---|
-| M1-12 | Follow [DEPLOYMENT](DEPLOYMENT.md) on the parent's MacBook: `scripts/install.sh` (primary), the login behaviour, Tailscale Serve, the manual restore drill of ADR 0008. **Server, scripts and guide done**; none of this has run on a real machine or under launchd yet | The MacBook answers at one stable Tailscale address; it survives a restart; an export restored in a spare directory passes `verify`; the guide is corrected where it was wrong |
+| M1-12 | Follow [DEPLOYMENT](DEPLOYMENT.md) on the parent's MacBook: `scripts/install.sh --allowed-hosts drawtrail.vitavision.dev` (primary), the login behaviour, Cloudflare Tunnel + Access, the manual restore drill of ADR 0008. **Server, scripts and guide done**; none of this has run on a real machine or under launchd yet | The MacBook answers at `https://drawtrail.vitavision.dev` behind the email allowlist; it survives a restart; an export restored in a spare directory passes `verify`; the guide is corrected where it was wrong |
 | M0-9 | Server serves the built web app; one command builds a single binary. **Serving done** (`DRAWTRAIL_WEB_DIR`, SPA fallback, cache headers); left: one build command, checked on a fresh checkout with the real web app | A fresh checkout builds and runs with the documented commands |
 | M0-10 | End-to-end test: import, restart, verify | Runs in CI with a generated fixture |
 
@@ -76,7 +76,7 @@ The pass (16 px fields, focus, safe areas, the details sheet, one Banner, lazy v
 
 | ID | Goal | Done when |
 |---|---|---|
-| M1-17 | The installed app on the real devices ([ADR 0013](adr/0013-installable-web-app.md)) and the iPhone Shortcut: the checklist "First run on each device" in [DEPLOYMENT](DEPLOYMENT.md) on the Android phone, the iPhone and the iPad, over the Tailscale address, including the lid-closed test. Known unknowns: how iOS draws the status bar over the light and the dark look, whether iOS clears an unused web app's data (and the queue with it), what Android's share sheet sends for HEIC | Every box is ticked or has a note; the guide and the ADRs are corrected where they were wrong |
+| M1-17 | The installed app on the real devices ([ADR 0013](adr/0013-installable-web-app.md)) and the iPhone Shortcut: the checklist "First run on each device" in [DEPLOYMENT](DEPLOYMENT.md) on the Android phone, the iPhone and the iPad, over `https://drawtrail.vitavision.dev`, including the lid-closed (`530`) and expired-session (`401`) tests. Known unknowns: how iOS draws the status bar over the light and the dark look, whether iOS clears an unused web app's data (and the queue with it), what Android's share sheet sends for HEIC | Every box is ticked or has a note; the guide and the ADRs are corrected where they were wrong |
 | M1-9 | Stories as audio on the real devices. **API and UI done** (record with MediaRecorder on a secure page, file input with `capture` otherwise; play; replace); left: try it on the phones and the iPad | Works on the phone and the iPad (depends on M1-S1) |
 
 ## 6. The Mac mini
@@ -97,7 +97,7 @@ The pass (16 px fields, focus, safe areas, the details sheet, one Banner, lazy v
 
 ## Later, after real use (coarse)
 
-- Photo EXIF date offered as a suggestion for the creation date, never set by itself (ADR 0009: import time is never a creation date).
+- Photo EXIF date: done (2026-12-19, amended ADR 0009) — extracted on import for JPEG/PNG/WebP/TIFF/HEIC into `media_asset.capture_metadata` and auto-filled as `created_date` (`day` precision); `backfill-dates` updates existing undated artworks.
 - Full-text search across titles, stories and tags.
 - Timeline by year and by age; then-and-now comparison.
 - Integrity report for primary and replica; scheduled backup beyond the replica.

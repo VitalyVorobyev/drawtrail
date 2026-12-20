@@ -1,12 +1,22 @@
 import * as Dialog from "@radix-ui/react-dialog";
-import { ArrowLeft, ChevronLeft, ChevronRight, Heart, ImageOff, PanelRightClose, PanelRightOpen } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import type { ReactNode } from "react";
+import {
+  ArrowLeft,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
+  Heart,
+  ImageOff,
+  PanelRightClose,
+  PanelRightOpen,
+  SlidersHorizontal,
+} from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { PointerEvent, ReactNode } from "react";
 
 import { InfoPanel } from "../artwork/InfoPanel";
 import { CorrectionEditor } from "../correction/LazyCorrectionEditor";
 import { useAddPages } from "../artwork/PagesSection";
-import { useReadOnly } from "../api/queries";
+import { useReadOnly, useReadOnlyVisitor } from "../api/queries";
 import type { ArtworkDetail, ArtworkSummary } from "../api/types";
 import { cn } from "../lib/cn";
 import { ageAt, formatAge, formatPartialDate } from "../lib/dates";
@@ -20,6 +30,7 @@ import { Button, IconButton } from "../ui/Button";
 import { DropOverlay } from "../ui/DropOverlay";
 import { RestingSheet } from "../ui/RestingSheet";
 import { showToast } from "../ui/toast";
+import { shouldCommitVerticalSwipe } from "./gestures";
 import { PageStrip } from "./PageStrip";
 import { coverImage, pageImage } from "./pageImage";
 import { useFavorite } from "./useFavorite";
@@ -51,8 +62,10 @@ export function WorkView({ work, detail, previous, next, moreComing, panel, onPa
   const { trash, restore } = useTrash();
   const [chosenPage, setChosenPage] = useState<string | null>(null);
   const [straightening, setStraightening] = useState<string | null>(null);
+  const footerPress = useRef<{ y: number; at: number } | null>(null);
   const addPages = useAddPages(work.id);
   const readOnly = useReadOnly();
+  const readOnlyVisitor = useReadOnlyVisitor();
   const wide = useMedia(WIDE);
 
   const pages = useMemo(() => detail?.pages ?? [], [detail]);
@@ -62,7 +75,7 @@ export function WorkView({ work, detail, previous, next, moreComing, panel, onPa
   const editedPage = straightening ? pages.find((candidate) => candidate.id === straightening) : undefined;
   const trashed = (detail?.trashed_at ?? work.trashed_at) !== null;
 
-  const image = page ? pageImage(page) : detail ? null : coverImage(work);
+  const image = page ? pageImage(page, { allowOriginal: !readOnlyVisitor }) : detail ? null : coverImage(work);
   const title = (detail?.title ?? work.title) || null;
   const artist = profiles.find((profile) => profile.id === (detail?.artist_id ?? work.artist_id));
   const date = detail?.created_date ?? work.created_date;
@@ -126,6 +139,39 @@ export function WorkView({ work, detail, previous, next, moreComing, panel, onPa
   const showPanel = panel !== "closed" && detail !== undefined && !trashed;
   // Under the sheet on a phone the panel already says title and date: the bar keeps just its buttons.
   const textInPanel = showPanel && !wide;
+  const canTogglePhonePanel = !wide && detail !== undefined && !trashed;
+
+  const onVerticalSwipe = (dir: -1 | 1) => {
+    if (dir === -1) onPanel(panel === "closed" ? "peek" : "expanded");
+    else if (panel === "expanded") onPanel("peek");
+    else if (panel === "peek") onPanel("closed");
+  };
+
+  const onFooterPointerDown = (event: PointerEvent<HTMLElement>) => {
+    if (!canTogglePhonePanel || event.pointerType === "mouse") return;
+    footerPress.current = { y: event.clientY, at: event.timeStamp };
+  };
+
+  const onFooterPointerUp = (event: PointerEvent<HTMLElement>) => {
+    const start = footerPress.current;
+    footerPress.current = null;
+    if (!start || !canTogglePhonePanel) return;
+    const dir = shouldCommitVerticalSwipe(event.clientY - start.y, event.timeStamp - start.at);
+    if (dir !== 0) onVerticalSwipe(dir);
+  };
+
+  const titleContent = (
+    <>
+      <Dialog.Title className={cn("truncate text-lead", textInPanel && "sr-only")}>
+        {title ?? <span className="font-medium text-stage-ink-muted">{t("viewer.untitled")}</span>}
+      </Dialog.Title>
+      <p className={cn("flex flex-wrap gap-x-3 text-small text-stage-ink-muted", textInPanel && "hidden")}>
+        <span>{t("viewer.by", { name: artist?.display_name ?? t("viewer.unknownArtist") })}</span>
+        <span>{formatPartialDate(date)}</span>
+        {age ? <span>{age}</span> : null}
+      </p>
+    </>
+  );
 
   return (
     <>
@@ -138,7 +184,15 @@ export function WorkView({ work, detail, previous, next, moreComing, panel, onPa
               key={image.previewUrl}
               image={image}
               alt={title ?? t("wall.tile.untitled")}
+              hasPrevious={Boolean(previous)}
+              hasNext={Boolean(next)}
+              previousPreviewUrl={previous?.cover?.preview_url ?? null}
+              nextPreviewUrl={next?.cover?.preview_url ?? null}
               onSwipe={(direction) => onGoTo(direction === 1 ? next : previous)}
+              onSingleTap={canTogglePhonePanel ? () => onPanel(panel === "closed" ? "peek" : "closed") : undefined}
+              onVerticalSwipe={canTogglePhonePanel ? onVerticalSwipe : undefined}
+              canSwipeUp={panel !== "expanded"}
+              canSwipeDown={panel !== "closed"}
             />
           ) : (
             <div className="grid min-h-0 flex-1 place-items-center px-6 text-center">
@@ -176,25 +230,39 @@ export function WorkView({ work, detail, previous, next, moreComing, panel, onPa
         <PageStrip pages={pages} current={page} onChoose={setChosenPage} />
 
         <footer
+          onPointerDown={onFooterPointerDown}
+          onPointerUp={onFooterPointerUp}
+          onPointerCancel={() => {
+            footerPress.current = null;
+          }}
           className={cn(
-            "flex items-center gap-1.5 px-3 pt-2 sm:gap-2 sm:px-4",
+            "flex items-center gap-1 px-3 pt-2 sm:gap-2 sm:px-4",
             // Below the bar sits the sheet, which minds the home indicator itself.
             textInPanel ? "pb-1" : "pb-[max(0.75rem,env(safe-area-inset-bottom))]",
           )}
         >
-          <div className="min-w-0 flex-1">
-            <Dialog.Title className={cn("truncate text-lead", textInPanel && "sr-only")}>
-              {title ?? <span className="font-medium text-stage-ink-muted">{t("viewer.untitled")}</span>}
-            </Dialog.Title>
-            <p className={cn("flex flex-wrap gap-x-3 text-small text-stage-ink-muted", textInPanel && "hidden")}>
-              <span>{t("viewer.by", { name: artist?.display_name ?? t("viewer.unknownArtist") })}</span>
-              <span>{formatPartialDate(date)}</span>
-              {age ? <span>{age}</span> : null}
-            </p>
-          </div>
+          {canTogglePhonePanel && panel === "closed" ? (
+            <div className="relative -mx-1.5 flex min-w-0 flex-1 items-center gap-1.5 rounded-control px-1.5 py-1 hover:bg-stage-raised">
+              <div className="min-w-0 flex-1">{titleContent}</div>
+              <ChevronUp size={18} aria-hidden="true" className="shrink-0 text-stage-ink-muted" />
+              <button
+                type="button"
+                aria-label={t("viewer.openDetailsBar")}
+                onClick={() => onPanel("peek")}
+                className="absolute inset-0 rounded-control focus-visible:outline-stage-ink"
+              />
+            </div>
+          ) : (
+            <div className="min-w-0 flex-1">{titleContent}</div>
+          )}
           {trashed ? null : (
             <>
-              {showPanel ? null : (
+              {!readOnly && page ? (
+                <IconButton label={t("correction.open")} variant="stage" onClick={() => setStraightening(page.id)}>
+                  <SlidersHorizontal size={20} />
+                </IconButton>
+              ) : null}
+              {showPanel || readOnlyVisitor ? null : (
                 <IconButton
                   disabled={readOnly}
                   label={favorite ? t("favorite.remove") : t("favorite.add")}
@@ -245,6 +313,7 @@ export function WorkView({ work, detail, previous, next, moreComing, panel, onPa
             onToggleFavorite={toggleFavorite}
             onOpenMore={() => onPanel("expanded")}
             readOnly={readOnly}
+            hideFavorite={readOnlyVisitor}
           />
         </InfoPanelFrame>
       ) : null}

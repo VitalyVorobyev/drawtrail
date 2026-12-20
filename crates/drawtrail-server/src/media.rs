@@ -284,6 +284,37 @@ pub fn sniff_image_mime(head: &[u8]) -> Option<&'static str> {
 /// Content type for a file that is kept as opaque bytes.
 pub const MIME_OCTET_STREAM: &str = "application/octet-stream";
 
+/// MIME types that are safe to render inline on the app's own origin (never HTML, SVG, XML, JS).
+pub fn is_safe_inline_mime(mime: &str) -> bool {
+    matches!(
+        mime,
+        "image/jpeg"
+            | "image/png"
+            | "image/webp"
+            | "image/gif"
+            | "image/bmp"
+            | "image/tiff"
+            | "image/heic"
+            | "image/avif"
+            | "audio/webm"
+            | "audio/mp4"
+            | "audio/ogg"
+            | "audio/flac"
+            | "audio/x-caf"
+            | "audio/wav"
+            | "audio/mpeg"
+            | "audio/aac"
+            | "video/webm"
+            | "video/quicktime"
+            | "video/mp4"
+    )
+}
+
+/// MIME types accepted for `media_asset.mime_type` (e.g., when validating a restored backup).
+pub fn is_allowed_mime(mime: &str) -> bool {
+    mime == MIME_OCTET_STREAM || is_safe_inline_mime(mime)
+}
+
 fn is_ebml(head: &[u8]) -> bool {
     head.starts_with(&[0x1a, 0x45, 0xdf, 0xa3])
 }

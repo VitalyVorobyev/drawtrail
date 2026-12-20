@@ -12,7 +12,7 @@ use sqlx::SqliteConnection;
 use tokio::sync::OwnedRwLockReadGuard;
 use utoipa::ToSchema;
 
-use crate::{db, derivatives, error::ApiError, media::StagedFile, state::AppState};
+use crate::{db, derivatives, error::ApiError, exif, media::StagedFile, state::AppState};
 
 /// How a work came to be.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -127,6 +127,7 @@ struct NewAsset<'a> {
     sha256: &'a str,
     size: i64,
     dimensions: Option<(u32, u32)>,
+    capture_metadata: Option<String>,
     upload: &'a UploadMeta,
 }
 
@@ -140,8 +141,8 @@ async fn insert_asset(tx: &mut SqliteConnection, asset: NewAsset<'_>) -> Result<
     sqlx::query(
         "INSERT INTO media_asset \
          (id, page_id, artwork_id, role, sha256, mime_type, size_bytes, original_filename, \
-          width, height, imported_by) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+          capture_metadata, width, height, imported_by) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
     )
     .bind(asset.id)
     .bind(asset.page_id)
@@ -151,6 +152,7 @@ async fn insert_asset(tx: &mut SqliteConnection, asset: NewAsset<'_>) -> Result<
     .bind(asset.upload.mime_type)
     .bind(asset.size)
     .bind(&asset.upload.original_filename)
+    .bind(&asset.capture_metadata)
     .bind(asset.dimensions.map(|(width, _)| i64::from(width)))
     .bind(asset.dimensions.map(|(_, height)| i64::from(height)))
     .bind(&asset.upload.acting_profile)
@@ -210,6 +212,7 @@ pub async fn create_artwork(
     new: NewArtwork,
 ) -> Result<Imported, ApiError> {
     let dimensions = measure(&upload).await;
+    let capture = exif::read_capture_metadata(upload.staged.path(), upload.mime_type).await;
     // Held until the row exists, so the file cannot be removed as unreferenced in between.
     let importing = state.store_lock.clone().read_owned().await;
     // When the bytes are already in a work, the store has them and this is a no-op that only
@@ -229,13 +232,23 @@ pub async fn create_artwork(
     let artwork_id = db::new_id();
     let page_id = db::new_id();
     let acting = &stored.meta.acting_profile;
-    sqlx::query("INSERT INTO artwork (id, artist_id, origin, created_by) VALUES (?1, ?2, ?3, ?4)")
-        .bind(&artwork_id)
-        .bind(&new.artist_id)
-        .bind(new.origin.as_str())
-        .bind(acting)
-        .execute(&mut *tx)
-        .await?;
+    let (created_date, created_precision) = match &capture {
+        Some(meta) => (Some(meta.date.as_str()), "day"),
+        None => (None, "unknown"),
+    };
+    sqlx::query(
+        "INSERT INTO artwork \
+         (id, artist_id, origin, created_date, created_date_precision, created_by) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+    )
+    .bind(&artwork_id)
+    .bind(&new.artist_id)
+    .bind(new.origin.as_str())
+    .bind(created_date)
+    .bind(created_precision)
+    .bind(acting)
+    .execute(&mut *tx)
+    .await?;
     sqlx::query("INSERT INTO page (id, artwork_id, position, created_by) VALUES (?1, ?2, 0, ?3)")
         .bind(&page_id)
         .bind(&artwork_id)
@@ -252,6 +265,7 @@ pub async fn create_artwork(
             sha256: &stored.sha256,
             size: stored.size,
             dimensions,
+            capture_metadata: capture.as_ref().map(exif::CaptureMetadata::to_json),
             upload: &stored.meta,
         },
     )
@@ -310,6 +324,7 @@ pub async fn add_page(
     on_duplicate: OnDuplicate,
 ) -> Result<AddedPage, ApiError> {
     let dimensions = measure(&upload).await;
+    let capture = exif::read_capture_metadata(upload.staged.path(), upload.mime_type).await;
     let importing = state.store_lock.clone().read_owned().await;
     let stored = store(state, upload).await?;
 
@@ -350,6 +365,7 @@ pub async fn add_page(
             sha256: &stored.sha256,
             size: stored.size,
             dimensions,
+            capture_metadata: capture.as_ref().map(exif::CaptureMetadata::to_json),
             upload: &stored.meta,
         },
     )
@@ -403,6 +419,7 @@ pub async fn add_attachment(
             sha256: &stored.sha256,
             size: stored.size,
             dimensions: None,
+            capture_metadata: None,
             upload: &stored.meta,
         },
     )

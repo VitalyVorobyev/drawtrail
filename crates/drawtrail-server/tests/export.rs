@@ -440,6 +440,24 @@ async fn damaged_and_dishonest_exports_are_refused_and_leave_nothing() {
         write_manifest(export, &manifest);
     })
     .await;
+    refused(&fixture, "unsafe-html-mime", "invalid_row", |export| {
+        let mut manifest = read_manifest(export);
+        manifest["tables"]["media_asset"][0]["mime_type"] = json!("text/html");
+        write_manifest(export, &manifest);
+    })
+    .await;
+    refused(&fixture, "unsafe-svg-mime", "invalid_row", |export| {
+        let mut manifest = read_manifest(export);
+        manifest["tables"]["media_asset"][0]["mime_type"] = json!("image/svg+xml");
+        write_manifest(export, &manifest);
+    })
+    .await;
+    refused(&fixture, "pin-hash-in-manifest", "invalid_row", |export| {
+        let mut manifest = read_manifest(export);
+        manifest["tables"]["profile"][0]["pin_hash"] = json!("argon2id-v1$00$00");
+        write_manifest(export, &manifest);
+    })
+    .await;
     #[cfg(unix)]
     refused(&fixture, "symlink", "unsafe_path", |export| {
         let file = first_original(export);
@@ -661,6 +679,12 @@ async fn a_database_snapshot_is_a_complete_copy() {
     std::fs::create_dir_all(out.parent().unwrap()).unwrap();
     let (document, ok) = cli::run(Command::Snapshot { out: out.clone() }, &fixture.library).await;
     assert!(ok, "{document}");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&out).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "snapshot must be owner-only readable");
+    }
     assert_eq!(
         table_rows(out.parent().unwrap()).await,
         table_rows(&fixture.library).await

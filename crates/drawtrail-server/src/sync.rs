@@ -203,11 +203,33 @@ impl Replica {
     ) -> Result<Self, io::Error> {
         // The process-wide TLS provider; an error only means it is installed already.
         let _ = rustls::crypto::ring::default_provider().install_default();
-        let client = reqwest::Client::builder()
+        let mut builder = reqwest::Client::builder()
             .connect_timeout(CONNECT_TIMEOUT)
             .read_timeout(READ_TIMEOUT)
-            .build()
-            .map_err(io::Error::other)?;
+            // Never forward credentials across redirects (e.g., to an Access login page).
+            .redirect(reqwest::redirect::Policy::none());
+        if let Some(ref token) = config.cf_access_token {
+            if !config.primary_url.starts_with("https://") && !is_loopback_url(&config.primary_url)
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "cf_access_token requires https primary_url",
+                ));
+            }
+            let mut headers = reqwest::header::HeaderMap::new();
+            let id = reqwest::header::HeaderValue::from_str(&token.client_id).map_err(|_| {
+                io::Error::new(io::ErrorKind::InvalidInput, "invalid access header value")
+            })?;
+            let mut secret =
+                reqwest::header::HeaderValue::from_str(&token.client_secret).map_err(|_| {
+                    io::Error::new(io::ErrorKind::InvalidInput, "invalid access header value")
+                })?;
+            secret.set_sensitive(true);
+            headers.insert("cf-access-client-id", id);
+            headers.insert("cf-access-client-secret", secret);
+            builder = builder.default_headers(headers);
+        }
+        let client = builder.build().map_err(io::Error::other)?;
         let state_file = library_dir.join(STATE_FILE);
         let saved = match std::fs::read(&state_file) {
             Ok(bytes) => serde_json::from_slice::<Saved>(&bytes).ok(),
@@ -402,7 +424,7 @@ impl Replica {
         if response.status() == reqwest::StatusCode::NOT_FOUND {
             return Ok(None);
         }
-        let body = response.error_for_status()?.bytes().await?;
+        let body = ensure_ok(response)?.bytes().await?;
         let revision: Revision =
             serde_json::from_slice(&body).map_err(|err| SyncError::logged("primary_error", err))?;
         Ok(Some(revision.revision))
@@ -417,15 +439,8 @@ impl Replica {
                 "{}/api/sync/originals?limit={LIST_PAGE}&after={after}",
                 self.config.primary_url
             );
-            let body = self
-                .client
-                .get(url)
-                .timeout(READ_TIMEOUT)
-                .send()
-                .await?
-                .error_for_status()?
-                .bytes()
-                .await?;
+            let response = self.client.get(url).timeout(READ_TIMEOUT).send().await?;
+            let body = ensure_ok(response)?.bytes().await?;
             let page: OriginalsPage = serde_json::from_slice(&body)
                 .map_err(|err| SyncError::logged("primary_error", err))?;
             for item in page.items {
@@ -509,7 +524,7 @@ impl Replica {
 
     async fn download_snapshot(&self, path: &Path) -> Result<(), SyncError> {
         let url = format!("{}/api/sync/snapshot", self.config.primary_url);
-        let mut response = self.client.get(url).send().await?.error_for_status()?;
+        let mut response = ensure_ok(self.client.get(url).send().await?)?;
         let mut file = tokio::fs::File::create(path).await?;
         while let Some(chunk) = response.chunk().await? {
             file.write_all(&chunk).await?;
@@ -518,6 +533,23 @@ impl Replica {
         file.sync_all().await?;
         Ok(())
     }
+}
+
+/// Ensures the primary responded with 2xx (rejects 3xx login redirects as well as 4xx/5xx).
+fn ensure_ok(response: reqwest::Response) -> Result<reqwest::Response, SyncError> {
+    if response.status().is_success() {
+        Ok(response)
+    } else {
+        Err(SyncError::new("primary_error"))
+    }
+}
+
+fn is_loopback_url(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("http://") else {
+        return false;
+    };
+    let authority = rest.split('/').next().unwrap_or(rest);
+    crate::hosts::is_loopback_bind_addr(authority)
 }
 
 /// The listed originals this copy does not hold yet.

@@ -35,7 +35,7 @@ Thumbnails, previews and straightened images are **not** entities. They are deri
 
 ### Correction recipe
 
-Straightening and cropping are stored on the page as data: four corner points in original pixel coordinates, a rotation in quarter turns, and a recipe version. The corrected picture is recomputed from the original whenever needed. Changing the crop never touches imported bytes and never creates a new artwork.
+Straightening, cropping and tone curves are stored on the page as data: four corner points in original pixel coordinates, a rotation in quarter turns, optional monotone cubic tone curves (Master RGB and R/G/B channels), and a recipe version. The corrected picture is recomputed from the original whenever needed. Changing the crop or curves never touches imported bytes and never creates a new artwork.
 
 ## Invariants
 

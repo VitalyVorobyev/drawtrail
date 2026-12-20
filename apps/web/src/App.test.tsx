@@ -5,7 +5,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vi
 import { PROFILE_HEADER, getActingProfile, setActingProfile } from "./api/client";
 import { PANEL_KEY, PROFILE_KEY } from "./lib/storage";
 import { t } from "./messages";
-import { artist, parent, renderApp, replicaLibrary, stubLayoutWidth, stubServer, work } from "./test/harness";
+import { artist, parent, readOnlyLibrary, renderApp, replicaLibrary, stubLayoutWidth, stubServer, work } from "./test/harness";
 import type { FakeServer } from "./test/harness";
 import { resetToasts } from "./ui/toast";
 
@@ -295,6 +295,16 @@ describe("the artwork page", () => {
     expect(screen.getByRole("dialog")).toBeTruthy();
   });
 
+  test("tapping the bottom title bar on a phone opens the details sheet", async () => {
+    server.works = [work("a", { title: "Dragon" })];
+    stubServer(server);
+    renderApp("/works/a");
+
+    const dialog = await screen.findByRole("dialog");
+    await userEvent.click(await within(dialog).findByRole("button", { name: t("viewer.openDetailsBar") }));
+    expect(await within(dialog).findByRole("complementary", { name: t("viewer.details") })).toBeTruthy();
+  });
+
   test("opening More about this drawing on a phone lifts the sheet to its top rest", async () => {
     server.works = [work("a", { title: "Dragon" })];
     stubServer(server);
@@ -377,6 +387,55 @@ describe("a read-only copy", () => {
     expect(title.closest("fieldset")?.disabled).toBe(true);
     expect(within(dialog).queryByRole("button", { name: t("trash.move") })).toBeNull();
     expect(within(dialog).getByRole<HTMLButtonElement>("button", { name: t("favorite.add") }).disabled).toBe(true);
+  });
+});
+
+describe("a read-only visitor", () => {
+  test("goes straight to the wall with no profile picker, no banner, and no edit controls", async () => {
+    server.works = [work("a", { title: "Dragon" })];
+    server.library = readOnlyLibrary;
+    stubServer(server);
+    renderApp("/");
+
+    expect(await screen.findByRole("link", { name: /Dragon/ })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: t("profile.picker.title") })).toBeNull();
+    expect(screen.queryByText(t("replica.title"))).toBeNull();
+    expect(screen.queryByRole("button", { name: t("wall.add") })).toBeNull();
+    expect(screen.queryByRole("button", { name: t("capture.button") })).toBeNull();
+    expect(screen.queryByRole("button", { name: t("select.start") })).toBeNull();
+    expect(screen.queryByRole("button", { name: t("filters.favorites") })).toBeNull();
+    expect(screen.queryByRole("link", { name: t("trash.title") })).toBeNull();
+    expect(screen.queryByRole("button", { name: new RegExp(t("profile.change")) })).toBeNull();
+  });
+
+  test("sees a work read-only with no favourite or trash buttons", async () => {
+    server.works = [work("a", { title: "Dragon" })];
+    server.library = readOnlyLibrary;
+    stubServer(server);
+    window.localStorage.setItem(PANEL_KEY, "closed");
+    renderApp("/works/a");
+
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).queryByRole("button", { name: t("favorite.add") })).toBeNull();
+    await userEvent.click(await within(dialog).findByRole("button", { name: t("viewer.showDetails") }));
+    const title = await within(dialog).findByLabelText(t("details.title"));
+    expect(title.closest("fieldset")?.disabled).toBe(true);
+    expect(within(dialog).queryByRole("button", { name: t("trash.move") })).toBeNull();
+    expect(within(dialog).queryByRole("button", { name: t("favorite.add") })).toBeNull();
+  });
+
+  test("is redirected away from /trash and /setup to the wall", async () => {
+    server.works = [work("a", { title: "Dragon" })];
+    server.library = readOnlyLibrary;
+    stubServer(server);
+    const first = renderApp("/trash");
+    expect(await screen.findByRole("link", { name: /Dragon/ })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: t("trash.title") })).toBeNull();
+    first.unmount();
+
+    renderApp("/setup");
+    expect(await screen.findByRole("link", { name: /Dragon/ })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: t("setup.title") })).toBeNull();
   });
 });
 

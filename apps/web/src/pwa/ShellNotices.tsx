@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { CloudUpload, Download, Monitor, RefreshCw, Share, SquarePlus, WifiOff, X } from "lucide-react";
+import { CloudUpload, Download, LogIn, Monitor, RefreshCw, Share, SquarePlus, WifiOff, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useSearchParams } from "react-router";
 
@@ -21,7 +21,7 @@ import {
   subscribeInstallState,
 } from "./installHint";
 import { LOCAL_COPY_URL, offerLocalCopyHere } from "./localCopy";
-import { getReachability, probeServer, subscribeReachability } from "./reachability";
+import { ACCESS_LOGIN_URL, getReachability, probeServer, subscribeReachability } from "./reachability";
 import { applyUpdate, isUpdateReady, subscribeUpdateReady } from "./serviceWorker";
 import { SHARED_PARAM, moveLegacySharedFiles, sharedOutcome } from "./sharedFiles";
 import { useAutoRetry } from "./useAutoRetry";
@@ -35,12 +35,33 @@ import { useAutoRetry } from "./useAutoRetry";
 export function ShellNotices() {
   return (
     <>
+      <AuthBanner />
       <UnreachableBanner />
       <OutboxIndicator />
       <UpdateNotice />
       <InstallHint />
       <ShareIntake />
     </>
+  );
+}
+
+/** Cloudflare Access session expired: offer a clean link to sign back in (bypasses the service worker). */
+function AuthBanner() {
+  const reachability = useSyncExternalStore(subscribeReachability, getReachability, getReachability);
+  if (reachability !== "auth_required") return null;
+  return (
+    <Banner
+      tone="danger"
+      icon={<LogIn size={16} />}
+      title={t("auth.banner")}
+      action={
+        <BannerLink href={ACCESS_LOGIN_URL} icon={<LogIn size={16} />}>
+          {t("auth.signIn")}
+        </BannerLink>
+      }
+    >
+      {t("auth.banner.hint")}
+    </Banner>
   );
 }
 
@@ -102,7 +123,11 @@ function OutboxIndicator() {
   const { state, openList } = useOutbox();
   const reachability = useSyncExternalStore(subscribeReachability, getReachability, getReachability);
   const waiting = waitingItems(state.items);
-  const held = state.paused || reachability === "unreachable" || waiting.some((item) => item.error !== null || item.status === "failed");
+  const held =
+    state.paused ||
+    reachability === "unreachable" ||
+    reachability === "auth_required" ||
+    waiting.some((item) => item.error !== null || item.status === "failed");
   if (!state.loaded || waiting.length === 0 || !held) return null;
   const failed = waiting.filter((item) => item.status === "failed").length;
   return (
@@ -190,6 +215,7 @@ function ShareIntake() {
   const { engine, state } = useOutbox();
   const library = useLibrary();
   const role = library.data?.role;
+  const readOnly = role === "replica" || library.data?.can_write === false;
   // Asked, and answered or not: offline, the list still opens to show what waits.
   const roleKnown = !library.isPending;
   const [params, setParams] = useSearchParams();
@@ -207,17 +233,17 @@ function ShareIntake() {
     if (handled.current) return;
     handled.current = true;
     if (outcome === "failed") showToast({ tone: "danger", message: t("share.failed") });
-    else if (role !== "replica") openSheet();
+    else if (!readOnly) openSheet();
     // The address has done its job; a reload should not repeat the message.
     const next = new URLSearchParams(params);
     next.delete(SHARED_PARAM);
     setParams(next, { replace: true });
-  }, [outcome, state.loaded, roleKnown, role, params, setParams, openSheet]);
+  }, [outcome, state.loaded, roleKnown, readOnly, params, setParams, openSheet]);
 
-  // A read-only copy can take no drawings: shared pictures have nowhere to go from here.
+  // A read-only copy or view-only visitor can take no drawings: shared pictures have nowhere to go from here.
   const strandedShares = useMemo(
-    () => (role === "replica" ? state.items.filter((item) => item.source === "share" && item.status !== "done") : []),
-    [role, state.items],
+    () => (readOnly ? state.items.filter((item) => item.source === "share" && item.status !== "done") : []),
+    [readOnly, state.items],
   );
   useEffect(() => {
     if (strandedShares.length === 0) return;

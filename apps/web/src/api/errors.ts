@@ -12,6 +12,8 @@ export const BAD_ANSWER = "bad_answer";
 export const UNREADABLE = "unreadable";
 /** A later page of a work whose first picture is gone from this device without reaching the studio. */
 export const ORPHANED = "orphaned";
+/** An authentication proxy in front of the server (Cloudflare Access) needs a fresh sign-in. */
+export const AUTH_REQUIRED = "auth_required";
 
 /** A failed API call: the server's stable `code` (ADR 0011), never prose. */
 export class ApiError extends Error {
@@ -34,6 +36,7 @@ export function errorFromBody(status: number, body: unknown): ApiError {
     const field = "field" in body && typeof body.field === "string" ? body.field : null;
     return new ApiError(status, body.code, field);
   }
+  if (status === 401) return new ApiError(status, AUTH_REQUIRED);
   return new ApiError(status, status === 413 ? "payload_too_large" : "unknown");
 }
 

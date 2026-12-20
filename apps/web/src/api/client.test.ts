@@ -45,7 +45,8 @@ describe("error catalogue", () => {
       "heic_decoder_unavailable",
       "internal",
     ];
-    for (const code of [...serverCodes, "network", "cancelled"]) expect(isMessageKey(`error.${code}`)).toBe(true);
+    for (const code of [...serverCodes, "network", "cancelled", "auth_required", "read_only_access"])
+      expect(isMessageKey(`error.${code}`)).toBe(true);
   });
 
   test("reads an error body, and survives a body that is not one", () => {
@@ -57,6 +58,7 @@ describe("error catalogue", () => {
     expect(errorFromBody(404, { code: "not_found" }).field).toBeNull();
     expect(errorFromBody(502, "<html>Bad gateway</html>").code).toBe("unknown");
     expect(errorFromBody(413, null).code).toBe("payload_too_large");
+    expect(errorFromBody(401, null).code).toBe("auth_required");
   });
 });
 
@@ -70,6 +72,7 @@ describe("api client", () => {
     const [url, init] = fetchMock.mock.calls[0] ?? [];
     expect(url).toBe("/api/profiles");
     expect(new Headers(init?.headers).get(PROFILE_HEADER)).toBe("profile-1");
+    expect(new Headers(init?.headers).get("X-Requested-With")).toBe("XMLHttpRequest");
   });
 
   test("leaves the header out when nobody is chosen yet", async () => {

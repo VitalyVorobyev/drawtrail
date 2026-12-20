@@ -1,15 +1,20 @@
 import { FolderOpen, ImagePlus } from "lucide-react";
 import { useRef } from "react";
+import { Link } from "react-router";
 
+import { useLibrary } from "../../api/queries";
 import { t } from "../../messages";
+import { paths } from "../../paths";
 import { useOutbox } from "../../outbox/OutboxContext";
 import { UploadRow } from "../../outbox/UploadRow";
 import { countUploads } from "../../outbox/uploadQueue";
 import { ArtistChips } from "../../profile/ArtistChips";
 import { useProfile } from "../../profile/ProfileContext";
+import { detectPlatform } from "../../pwa/installHint";
 import { Button } from "../../ui/Button";
 import { Sheet } from "../../ui/Sheet";
 import { IMPORT_ACCEPT, picturesOf } from "./files";
+import { GooglePhotosImport } from "./GooglePhotosImport";
 import { useImport } from "./ImportContext";
 
 /** Whether this browser can hand over a whole folder from the picker. */
@@ -17,7 +22,10 @@ const CAN_PICK_FOLDER = typeof HTMLInputElement !== "undefined" && "webkitdirect
 
 export function ImportSheet({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const { profiles } = useProfile();
+  const library = useLibrary();
   const { items, artistId, setArtistId, addFiles, retry, remove, clearFinished, removeCopies } = useImport();
+  const googlePhotosEnabled = library.data?.google_photos_enabled ?? false;
+  const isIos = detectPlatform(navigator) === "ios";
   const input = useRef<HTMLInputElement>(null);
   const counts = countUploads(items);
   const { state } = useOutbox();
@@ -87,6 +95,17 @@ export function ImportSheet({ open, onOpenChange }: { open: boolean; onOpenChang
             <span className="md:hidden">{t("import.cameraHint")}</span>
           </p>
         </div>
+
+        {googlePhotosEnabled ? (
+          <GooglePhotosImport artistId={artistId} />
+        ) : isIos ? (
+          <p className="text-small text-ink-muted">
+            {t("import.google.iosHint")}{" "}
+            <Link to={paths.setup} onClick={() => onOpenChange(false)} className="font-display font-semibold text-accent underline">
+              {t("import.google.iosHintLink")}
+            </Link>
+          </p>
+        ) : null}
 
         {counts.duplicates > 0 && counts.active === 0 ? (
           <div className="rounded-control border-2 border-line bg-paper p-3">

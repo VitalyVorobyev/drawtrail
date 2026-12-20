@@ -24,7 +24,7 @@ use axum::{
 use common::*;
 use drawtrail_server::{
     AppState, app,
-    config::{ReplicaConfig, Role},
+    config::{AccessServiceToken, ReplicaConfig, Role},
     db,
     sync::STATE_FILE,
 };
@@ -71,10 +71,19 @@ fn counting(primary: &AppState, downloads: Arc<AtomicUsize>) -> Router {
 }
 
 async fn open_replica(dir: &Path, primary_url: &str) -> AppState {
+    open_replica_with_token(dir, primary_url, None).await
+}
+
+async fn open_replica_with_token(
+    dir: &Path,
+    primary_url: &str,
+    cf_access_token: Option<AccessServiceToken>,
+) -> AppState {
     let role = Role::Replica(ReplicaConfig {
         primary_url: primary_url.to_owned(),
         // The tests pull on demand.
         interval: Duration::from_secs(3600),
+        cf_access_token,
     });
     AppState::open_as(dir, &role).await.unwrap()
 }
@@ -901,4 +910,98 @@ async fn a_replica_takes_a_snapshot_only_when_something_changed() {
         assert_eq!(taken(), expected);
     }
     old.stop().await;
+}
+
+#[tokio::test]
+async fn a_replica_sends_cf_access_service_token_and_never_follows_login_redirects() {
+    let (primary_dir, replica_dir) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let primary = open(&primary_dir).await;
+    populate(&primary).await;
+
+    let login_hits = Arc::new(AtomicUsize::new(0));
+    let login = serve(Router::new().fallback({
+        let login_hits = login_hits.clone();
+        move || {
+            let login_hits = login_hits.clone();
+            async move {
+                login_hits.fetch_add(1, Ordering::SeqCst);
+                StatusCode::OK
+            }
+        }
+    }))
+    .await;
+    let login_url = format!("{}/login", login.url);
+
+    let guarded = serve(app(primary.clone()).layer(axum::middleware::from_fn(
+        move |request: Request, next: Next| {
+            let login_url = login_url.clone();
+            async move {
+                let id = request
+                    .headers()
+                    .get("cf-access-client-id")
+                    .and_then(|v| v.to_str().ok());
+                let secret = request
+                    .headers()
+                    .get("cf-access-client-secret")
+                    .and_then(|v| v.to_str().ok());
+                if id == Some("test-client-id") && secret == Some("test-client-secret") {
+                    next.run(request).await
+                } else {
+                    (
+                        StatusCode::FOUND,
+                        [(axum::http::header::LOCATION, login_url)],
+                    )
+                        .into_response()
+                }
+            }
+        },
+    )))
+    .await;
+
+    // Without token: rejected cleanly without following the redirect.
+    let unauthed = open_replica(replica_dir.path(), &guarded.url).await;
+    let failed = pull(&unauthed).await;
+    assert_eq!(failed["last_sync_status"], "failed", "{failed}");
+    assert_eq!(failed["last_error"], "primary_error", "{failed}");
+    assert_eq!(login_hits.load(Ordering::SeqCst), 0);
+    unauthed.close().await;
+
+    // With wrong token: rejected cleanly without forwarding credentials to the login host.
+    let wrong = open_replica_with_token(
+        replica_dir.path(),
+        &guarded.url,
+        Some(AccessServiceToken {
+            client_id: "test-client-id".to_owned(),
+            client_secret: "wrong".to_owned(),
+        }),
+    )
+    .await;
+    let failed = pull(&wrong).await;
+    assert_eq!(failed["last_sync_status"], "failed", "{failed}");
+    assert_eq!(failed["last_error"], "primary_error", "{failed}");
+    assert_eq!(login_hits.load(Ordering::SeqCst), 0);
+    wrong.close().await;
+
+    // With the matching service token: pulls cleanly.
+    let authed = open_replica_with_token(
+        replica_dir.path(),
+        &guarded.url,
+        Some(AccessServiceToken {
+            client_id: "test-client-id".to_owned(),
+            client_secret: "test-client-secret".to_owned(),
+        }),
+    )
+    .await;
+    let ok = pull(&authed).await;
+    assert_eq!(ok["last_sync_status"], "ok", "{ok}");
+    assert_eq!(ok["last_error"], Value::Null);
+    assert_eq!(
+        table_rows(replica_dir.path()).await,
+        without_pin_hashes(table_rows(primary_dir.path()).await)
+    );
+    assert_eq!(login_hits.load(Ordering::SeqCst), 0);
+
+    authed.close().await;
+    guarded.stop().await;
+    login.stop().await;
 }

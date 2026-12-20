@@ -4,7 +4,7 @@
 #
 # usage: scripts/remote-update.sh <ssh-host> [repo-path]
 #
-#   ssh-host    anything ssh accepts: a host from ~/.ssh/config, user@host, a Tailscale name
+#   ssh-host    anything ssh accepts: a host from ~/.ssh/config, user@host, a .local name
 #   repo-path   the DrawTrail checkout on that machine, absolute or relative to the home
 #               directory there (default: drawtrail)
 #

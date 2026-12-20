@@ -2,6 +2,7 @@
 
 - Status: Accepted (Tailscale agreed by the family, 2026-11-29)
 - Date: 2026-11-29
+- Amended by 0015: remote HTTPS and access control use Cloudflare Tunnel and Cloudflare Access instead of Tailscale Serve
 
 ## Context
 

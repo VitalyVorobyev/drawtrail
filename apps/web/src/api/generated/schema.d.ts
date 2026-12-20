@@ -228,6 +228,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/google-photos/auth/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["start_auth"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/google-photos/disconnect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["disconnect"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/google-photos/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["create_session"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/google-photos/sessions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_session"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/google-photos/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_status"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/health": {
         parameters: {
             query?: never;
@@ -794,6 +874,7 @@ export interface components {
              *     top-left, top-right, bottom-right, bottom-left of the straightened picture.
              */
             corners: number[][];
+            curves?: components["schemas"]["ToneCurves"] | null;
             /**
              * Format: int32
              * @description Clockwise quarter turns applied after straightening: 0 to 3.
@@ -813,6 +894,7 @@ export interface components {
              *     bottom-left of the straightened picture. They must outline a convex shape.
              */
             corners: number[][];
+            curves?: components["schemas"]["ToneCurves"] | null;
             /**
              * Format: int32
              * @description Clockwise quarter turns applied after straightening: 0 to 3.
@@ -861,6 +943,16 @@ export interface components {
          * @description Raw file content, as it appears in the OpenAPI document.
          */
         FileBytes: string;
+        GooglePhotosAuthStart: {
+            auth_url: string;
+        };
+        GooglePhotosSessionInput: {
+            artist_id: string;
+        };
+        GooglePhotosStatus: {
+            configured: boolean;
+            connected: boolean;
+        };
         /** @description The tag a row of a grouped list stands under. */
         GroupTag: {
             color: components["schemas"]["TagColor"] | null;
@@ -872,6 +964,13 @@ export interface components {
             version: string;
         };
         Library: {
+            /**
+             * @description Whether the caller making this request may change the library (ADR 0015).
+             *     Always `false` on a replica; `false` on a primary for view-only visitors.
+             */
+            can_write: boolean;
+            /** @description Whether the opt-in Google Photos Picker API is configured for this caller (ADR 0016). */
+            google_photos_enabled: boolean;
             /** @description Stable library ID (UUIDv7). Survives export and restore. */
             id: string;
             name: string;
@@ -948,6 +1047,29 @@ export interface components {
             /** @description `YYYY`, `YYYY-MM` or `YYYY-MM-DD` according to `precision`; null when unknown. */
             value?: string | null;
         };
+        PickerSessionCreated: {
+            picker_uri: string;
+            /** Format: int64 */
+            poll_interval_ms: number;
+            session_id: string;
+        };
+        PickerSessionStatus: {
+            /** Format: int32 */
+            added: number;
+            error_code: string | null;
+            /** Format: int32 */
+            existed: number;
+            /** Format: int32 */
+            failed: number;
+            session_id: string;
+            /** Format: int32 */
+            skipped: number;
+            state: components["schemas"]["PickerState"];
+            /** Format: int32 */
+            total: number;
+        };
+        /** @enum {string} */
+        PickerState: "waiting" | "importing" | "done" | "error";
         PinAttempt: {
             pin: string;
         };
@@ -1138,6 +1260,18 @@ export interface components {
          * @enum {string}
          */
         TagSource: "profile" | "import" | "suggestion";
+        /**
+         * @description Optional tone curves for Master RGB and individual R/G/B channels.
+         *
+         *     Control points are `[x, y]` pairs in `[0.0, 1.0]` with strictly increasing `x`.
+         *     Applied in order: per-channel (R/G/B) first, then Master RGB.
+         */
+        ToneCurves: {
+            blue?: number[][] | null;
+            green?: number[][] | null;
+            red?: number[][] | null;
+            rgb?: number[][] | null;
+        };
         TrashEmptied: {
             /** Format: int32 */
             artworks_deleted: number;
@@ -2189,7 +2323,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description `adult_required` */
+            /** @description `adult_required` or `read_only_access` */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -2199,6 +2333,223 @@ export interface operations {
                 };
             };
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    start_auth: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GooglePhotosAuthStart"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    disconnect: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GooglePhotosStatus"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    create_session: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Acting profile ID; defaults to the first profile */
+                "X-Drawtrail-Profile"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GooglePhotosSessionInput"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PickerSessionCreated"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_session: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Google Photos Picker session ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PickerSessionStatus"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GooglePhotosStatus"];
+                };
+            };
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

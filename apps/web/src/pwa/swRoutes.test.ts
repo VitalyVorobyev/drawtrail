@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 
 import { routeRequest, staleShellCaches } from "./swRoutes";
 
-const ORIGIN = "https://mini.example.ts.net";
+const ORIGIN = "https://drawtrail.example.dev";
 const PRECACHED = new Set(["/index.html", "/assets/index-abc123.js", "/manifest.webmanifest", "/icon-192.png"]);
 
 function route(path: string, { method = "GET", mode = "cors", origin = ORIGIN } = {}) {
@@ -29,6 +29,13 @@ test("the API and the media are never answered by the worker", () => {
   expect(route("/api/export?profile=p1", { mode: "navigate" })).toBe("network");
   for (const method of ["POST", "PUT", "PATCH", "DELETE"]) {
     expect(route("/api/artworks", { method }), method).toBe("network");
+  }
+});
+
+test("Cloudflare Access paths are never answered by the worker", () => {
+  for (const path of ["/cdn-cgi", "/cdn-cgi/access/login", "/cdn-cgi/access/authorized", "/cdn-cgi/access/logout"]) {
+    expect(route(path, { mode: "navigate" }), path).toBe("network");
+    expect(route(path), path).toBe("network");
   }
 });
 

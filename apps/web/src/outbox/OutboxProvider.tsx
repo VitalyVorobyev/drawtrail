@@ -110,9 +110,12 @@ export function OutboxProvider({ children, store, send = sendUpload, patch = pat
   const state = useSyncExternalStore(engine.subscribe, engine.getSnapshot, engine.getSnapshot);
   useEffect(() => engine.setShareArtist(deviceArtistId), [engine, deviceArtistId]);
 
-  // A read-only copy takes no drawings, and only one tab sends. Until the studio has said which it is, nothing goes.
+  // A read-only copy or view-only visitor takes no drawings, only one tab sends, and nothing goes while sign-in is required.
+  // Until the studio has said which it is, nothing goes.
   const sender = useSenderLock();
-  const sending = sender && role === "primary";
+  const reachability = useSyncExternalStore(subscribeReachability, getReachability, getReachability);
+  const canWrite = role === "primary" && library.data?.can_write !== false;
+  const sending = sender && canWrite && reachability !== "auth_required";
   useEffect(() => {
     engine.setPaused(!sending);
     return () => engine.setPaused(true);

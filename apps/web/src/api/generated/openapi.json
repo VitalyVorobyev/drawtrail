@@ -1490,7 +1490,7 @@
             }
           },
           "403": {
-            "description": "`adult_required`",
+            "description": "`adult_required` or `read_only_access`",
             "content": {
               "application/json": {
                 "schema": {
@@ -1500,6 +1500,262 @@
             }
           },
           "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/google-photos/auth/start": {
+      "post": {
+        "tags": [
+          "google_photos"
+        ],
+        "operationId": "start_auth",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GooglePhotosAuthStart"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/google-photos/disconnect": {
+      "post": {
+        "tags": [
+          "google_photos"
+        ],
+        "operationId": "disconnect",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GooglePhotosStatus"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/google-photos/sessions": {
+      "post": {
+        "tags": [
+          "google_photos"
+        ],
+        "operationId": "create_session",
+        "parameters": [
+          {
+            "name": "X-Drawtrail-Profile",
+            "in": "header",
+            "description": "Acting profile ID; defaults to the first profile",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GooglePhotosSessionInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PickerSessionCreated"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/google-photos/sessions/{id}": {
+      "get": {
+        "tags": [
+          "google_photos"
+        ],
+        "operationId": "get_session",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Google Photos Picker session ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PickerSessionStatus"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/google-photos/status": {
+      "get": {
+        "tags": [
+          "google_photos"
+        ],
+        "operationId": "get_status",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GooglePhotosStatus"
+                }
+              }
+            }
+          },
+          "403": {
             "content": {
               "application/json": {
                 "schema": {
@@ -3906,6 +4162,17 @@
             },
             "description": "The sheet's corners as `[x, y]` in original pixels after EXIF orientation, in the order\ntop-left, top-right, bottom-right, bottom-left of the straightened picture."
           },
+          "curves": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ToneCurves",
+                "description": "Optional non-destructive tone curves (Master RGB + R/G/B channels)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "quarter_turns": {
             "type": "integer",
             "format": "int32",
@@ -3938,6 +4205,17 @@
               }
             },
             "description": "The sheet's corners as `[x, y]` in pixels of the imported image after orientation\n(the asset's `width` and `height`), in the order top-left, top-right, bottom-right,\nbottom-left of the straightened picture. They must outline a convex shape."
+          },
+          "curves": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ToneCurves",
+                "description": "Optional non-destructive tone curves (Master RGB + R/G/B channels)."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "quarter_turns": {
             "type": "integer",
@@ -4058,6 +4336,43 @@
         "format": "binary",
         "description": "Raw file content, as it appears in the OpenAPI document."
       },
+      "GooglePhotosAuthStart": {
+        "type": "object",
+        "required": [
+          "auth_url"
+        ],
+        "properties": {
+          "auth_url": {
+            "type": "string"
+          }
+        }
+      },
+      "GooglePhotosSessionInput": {
+        "type": "object",
+        "required": [
+          "artist_id"
+        ],
+        "properties": {
+          "artist_id": {
+            "type": "string"
+          }
+        }
+      },
+      "GooglePhotosStatus": {
+        "type": "object",
+        "required": [
+          "configured",
+          "connected"
+        ],
+        "properties": {
+          "configured": {
+            "type": "boolean"
+          },
+          "connected": {
+            "type": "boolean"
+          }
+        }
+      },
       "GroupTag": {
         "type": "object",
         "description": "The tag a row of a grouped list stands under.",
@@ -4106,9 +4421,19 @@
           "id",
           "name",
           "role",
+          "can_write",
+          "google_photos_enabled",
           "replica"
         ],
         "properties": {
+          "can_write": {
+            "type": "boolean",
+            "description": "Whether the caller making this request may change the library (ADR 0015).\nAlways `false` on a replica; `false` on a primary for view-only visitors."
+          },
+          "google_photos_enabled": {
+            "type": "boolean",
+            "description": "Whether the opt-in Google Photos Picker API is configured for this caller (ADR 0016)."
+          },
           "id": {
             "type": "string",
             "description": "Stable library ID (UUIDv7). Survives export and restore."
@@ -4354,6 +4679,88 @@
             "description": "`YYYY`, `YYYY-MM` or `YYYY-MM-DD` according to `precision`; null when unknown."
           }
         }
+      },
+      "PickerSessionCreated": {
+        "type": "object",
+        "required": [
+          "session_id",
+          "picker_uri",
+          "poll_interval_ms"
+        ],
+        "properties": {
+          "picker_uri": {
+            "type": "string"
+          },
+          "poll_interval_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "session_id": {
+            "type": "string"
+          }
+        }
+      },
+      "PickerSessionStatus": {
+        "type": "object",
+        "required": [
+          "session_id",
+          "state",
+          "total",
+          "added",
+          "existed",
+          "skipped",
+          "failed",
+          "error_code"
+        ],
+        "properties": {
+          "added": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "error_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "existed": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "failed": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "skipped": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "state": {
+            "$ref": "#/components/schemas/PickerState"
+          },
+          "total": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
+      "PickerState": {
+        "type": "string",
+        "enum": [
+          "waiting",
+          "importing",
+          "done",
+          "error"
+        ]
       },
       "PinAttempt": {
         "type": "object",
@@ -4924,6 +5331,64 @@
           "import",
           "suggestion"
         ]
+      },
+      "ToneCurves": {
+        "type": "object",
+        "description": "Optional tone curves for Master RGB and individual R/G/B channels.\n\nControl points are `[x, y]` pairs in `[0.0, 1.0]` with strictly increasing `x`.\nApplied in order: per-channel (R/G/B) first, then Master RGB.",
+        "properties": {
+          "blue": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              }
+            }
+          },
+          "green": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              }
+            }
+          },
+          "red": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              }
+            }
+          },
+          "rgb": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              }
+            }
+          }
+        }
       },
       "TrashEmptied": {
         "type": "object",
