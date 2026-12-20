@@ -1,4 +1,4 @@
-//! The names this server answers to (ADR 0007).
+//! The names this server answers to (ADR 0007, ADR 0015).
 //!
 //! Every request, reads included, must name an allowed host in `Host` and in every entry of
 //! `X-Forwarded-Host`; otherwise `403 { "code": "host_not_allowed" }`. This stops DNS
@@ -6,12 +6,14 @@
 //! an `Origin` that matches its `Host`, so the Origin rule alone would let it in, but its host
 //! is not one of these.
 //!
-//! Allowed: `localhost`, any IP address (rebinding needs a name, and the home-network mode
-//! uses addresses), names under `.ts.net` (Tailscale) and `.local` (the Mac's own network
-//! name), and the names listed in `DRAWTRAIL_ALLOWED_HOSTS`.
+//! Allowed by default (loopback bind): `localhost`, loopback IP addresses (`127.0.0.0/8`,
+//! `::1`), and the names explicitly listed in `DRAWTRAIL_ALLOWED_HOSTS` (for example a hostname
+//! served through Cloudflare Tunnel, or a specific `<macname>.local`). Wildcard `*.local` names
+//! are never allowed because mDNS can be spoofed on shared Wi-Fi networks. Non-loopback IP
+//! addresses are allowed only when the server explicitly binds to a non-loopback address.
 
 use std::{
-    net::{Ipv4Addr, Ipv6Addr},
+    net::{Ipv4Addr, Ipv6Addr, SocketAddr},
     sync::Arc,
 };
 
@@ -26,17 +28,29 @@ use crate::api::forbidden;
 
 /// Names allowed on top of the built-in ones, lower-case, without ports.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct AllowedHosts(Arc<[String]>);
+pub struct AllowedHosts {
+    extra: Arc<[String]>,
+    allow_lan_ips: bool,
+}
 
 impl AllowedHosts {
     /// From the comma-separated `DRAWTRAIL_ALLOWED_HOSTS`. Empty entries are ignored; a port
-    /// given with a name is dropped (ports are not checked).
+    /// given with a name is dropped (ports are not checked). Non-loopback IP addresses are
+    /// disallowed unless enabled with [`Self::with_lan_ips`].
     pub fn parse(list: &str) -> Self {
-        Self(
-            list.split(',')
+        Self {
+            extra: list
+                .split(',')
                 .filter_map(|entry| host_name(entry.trim()))
                 .collect(),
-        )
+            allow_lan_ips: false,
+        }
+    }
+
+    /// Whether non-loopback IP literals are allowed (used when `DRAWTRAIL_ADDR` is not loopback).
+    pub fn with_lan_ips(mut self, allow: bool) -> Self {
+        self.allow_lan_ips = allow;
+        self
     }
 
     /// Whether `authority` (a `Host` value: a name or address, perhaps with a port) is one
@@ -46,13 +60,14 @@ impl AllowedHosts {
             return false;
         };
         if let Some(inner) = name.strip_prefix('[').and_then(|n| n.strip_suffix(']')) {
-            return inner.parse::<Ipv6Addr>().is_ok();
+            return inner
+                .parse::<Ipv6Addr>()
+                .is_ok_and(|ip| ip.is_loopback() || self.allow_lan_ips);
         }
-        name == "localhost"
-            || name.parse::<Ipv4Addr>().is_ok()
-            || name.ends_with(".ts.net")
-            || name.ends_with(".local")
-            || self.0.contains(&name)
+        if let Ok(ip) = name.parse::<Ipv4Addr>() {
+            return ip.is_loopback() || self.allow_lan_ips;
+        }
+        name == "localhost" || self.extra.contains(&name)
     }
 
     /// `Host` (or, without one, the request's own authority) and every `X-Forwarded-Host`
@@ -71,6 +86,20 @@ impl AllowedHosts {
                 .is_ok_and(|list| list.split(',').all(|entry| self.allows(entry.trim())))
         })
     }
+}
+
+/// True when `addr` (a `DRAWTRAIL_ADDR` listen address) names a loopback interface.
+pub fn is_loopback_bind_addr(addr: &str) -> bool {
+    if let Ok(sock) = addr.trim().parse::<SocketAddr>() {
+        return sock.ip().is_loopback();
+    }
+    let Some(name) = host_name(addr) else {
+        return false;
+    };
+    if let Some(inner) = name.strip_prefix('[').and_then(|n| n.strip_suffix(']')) {
+        return inner.parse::<Ipv6Addr>().is_ok_and(|ip| ip.is_loopback());
+    }
+    name == "localhost" || name.parse::<Ipv4Addr>().is_ok_and(|ip| ip.is_loopback())
 }
 
 /// The host part of an authority, lower-case and without a trailing dot or a port. A
@@ -123,7 +152,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn built_in_names_and_addresses_are_allowed() {
+    fn built_in_loopback_names_and_addresses_are_allowed() {
         let allowed = AllowedHosts::default();
         for host in [
             "localhost",
@@ -131,36 +160,36 @@ mod tests {
             "LOCALHOST",
             "127.0.0.1",
             "127.0.0.1:4780",
-            "192.168.1.20:4780",
+            "127.0.0.2:4780",
             "[::1]",
             "[::1]:4780",
-            "[fd7a:115c:a1e0::1]:443",
-            "studio.example.ts.net",
-            "Studio.Example.TS.NET.",
-            "studio.example.ts.net:443",
-            "macbook.local",
-            "macbook.local:4780",
         ] {
             assert!(allowed.allows(host), "{host}");
         }
     }
 
     #[test]
-    fn other_names_are_refused() {
+    fn lan_ips_and_wildcard_local_are_refused_by_default() {
         let allowed = AllowedHosts::default();
         for host in [
             "",
             ":4780",
             "evil.example",
             "evil.example:4780",
+            "studio.example.ts.net",
             "ts.net.evil.example",
             "evilts.net",
             "localhost.evil.example",
             "127.0.0.1.nip.io",
+            "macbook.local",
+            "macbook.local:4780",
+            "evil.local",
+            "192.168.1.20:4780",
+            "[fd7a:115c:a1e0::1]:443",
             "::1",
             "[not-an-address]",
             "[::1]x",
-            "studio.example.ts.net:http",
+            "drawtrail.example.dev:http",
             "a b.local",
         ] {
             assert!(!allowed.allows(host), "{host:?}");
@@ -168,17 +197,41 @@ mod tests {
     }
 
     #[test]
+    fn lan_ip_mode_allows_ips_but_not_unlisted_local_names() {
+        let allowed = AllowedHosts::default().with_lan_ips(true);
+        assert!(allowed.allows("192.168.1.20:4780"));
+        assert!(allowed.allows("[fd7a:115c:a1e0::1]:443"));
+        assert!(allowed.allows("127.0.0.1:4780"));
+        assert!(!allowed.allows("evil.local"));
+        assert!(!allowed.allows("macbook.local:4780"));
+    }
+
+    #[test]
+    fn detects_loopback_bind_addresses() {
+        for addr in ["127.0.0.1:4780", "[::1]:4780", "localhost:4780"] {
+            assert!(is_loopback_bind_addr(addr), "{addr}");
+        }
+        for addr in ["0.0.0.0:4780", "[::]:4780", "192.168.1.20:4780", ""] {
+            assert!(!is_loopback_bind_addr(addr), "{addr}");
+        }
+    }
+
+    #[test]
     fn extra_names_come_from_the_setting() {
-        let allowed = AllowedHosts::parse(" Studio.Home.Example , ,other.example:8080");
-        assert!(allowed.allows("studio.home.example"));
-        assert!(allowed.allows("studio.home.example:4780"));
+        let allowed =
+            AllowedHosts::parse(" Drawtrail.Example.Dev , ,other.example:8080, macbook.local");
+        assert!(allowed.allows("drawtrail.example.dev"));
+        assert!(allowed.allows("drawtrail.example.dev:443"));
         assert!(allowed.allows("other.example"));
-        assert!(!allowed.allows("home.example"));
+        assert!(allowed.allows("macbook.local:4780"));
+        assert!(!allowed.allows("evil.local"));
+        assert!(!allowed.allows("example.dev"));
+        assert!(!allowed.allows("other.drawtrail.example.dev"));
     }
 
     #[test]
     fn every_forwarded_host_must_be_allowed_too() {
-        let allowed = AllowedHosts::default();
+        let allowed = AllowedHosts::parse("drawtrail.example.dev");
         let headers = |pairs: &[(&'static str, &'static str)]| {
             let mut map = HeaderMap::new();
             for (name, value) in pairs {
@@ -190,7 +243,7 @@ mod tests {
         assert!(allowed.allows_request(
             &headers(&[
                 ("host", "127.0.0.1:4780"),
-                ("x-forwarded-host", "studio.example.ts.net")
+                ("x-forwarded-host", "drawtrail.example.dev")
             ]),
             None
         ));

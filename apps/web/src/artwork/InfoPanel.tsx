@@ -48,8 +48,10 @@ export interface InfoPanelProps {
   onToggleFavorite: () => void;
   /** "More about this drawing" was just opened: a sheet that rests low can rise to show it. */
   onOpenMore?: () => void;
-  /** On a replica: everything is shown, nothing can be changed. */
+  /** On a replica or read-only visitor: everything is shown, nothing can be changed. */
   readOnly?: boolean;
+  /** Hides the favourite toggle for view-only visitors on the primary (not a replica). */
+  hideFavorite?: boolean;
 }
 
 /**
@@ -70,6 +72,7 @@ export function InfoPanel({
   onToggleFavorite,
   onOpenMore,
   readOnly = false,
+  hideFavorite = false,
 }: InfoPanelProps) {
   const { profiles } = useProfile();
   const tags = useTags();
@@ -103,15 +106,17 @@ export function InfoPanel({
           onCommit={(title) => patch.mutate({ title: title || null })}
           inputClassName="-mx-2 h-12! w-[calc(100%+1rem)]! border-transparent! bg-transparent! px-2! font-display text-title font-bold hover:border-line! focus:border-accent!"
         />
-        <IconButton
-          disabled={readOnly}
-          label={favorite ? t("favorite.remove") : t("favorite.add")}
-          aria-pressed={favorite}
-          className={cn("shrink-0", favorite && "text-accent!")}
-          onClick={onToggleFavorite}
-        >
-          <Heart size={24} fill={favorite ? "currentColor" : "none"} />
-        </IconButton>
+        {hideFavorite ? null : (
+          <IconButton
+            disabled={readOnly}
+            label={favorite ? t("favorite.remove") : t("favorite.add")}
+            aria-pressed={favorite}
+            className={cn("shrink-0", favorite && "text-accent!")}
+            onClick={onToggleFavorite}
+          >
+            <Heart size={24} fill={favorite ? "currentColor" : "none"} />
+          </IconButton>
+        )}
       </div>
 
       <div>

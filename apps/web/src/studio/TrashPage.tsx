@@ -1,10 +1,10 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, ImageOff, Trash2, Undo2 } from "lucide-react";
 import { useMemo, useState } from "react";
-import { Link } from "react-router";
+import { Link, Navigate } from "react-router";
 
 import { ApiError, errorMessage } from "../api/errors";
-import { applyDetail, queryKeys, useReadOnly, useTrash } from "../api/queries";
+import { applyDetail, queryKeys, useReadOnly, useReadOnlyVisitor, useTrash } from "../api/queries";
 import { emptyTrash, restoreArtwork } from "../api/studio";
 import type { ArtworkSummary } from "../api/types";
 import { t } from "../messages";
@@ -24,7 +24,10 @@ export function TrashPage() {
   const trash = useTrash();
   const [confirming, setConfirming] = useState(false);
   const readOnly = useReadOnly();
+  const readOnlyVisitor = useReadOnlyVisitor();
   const works = useMemo(() => trash.data?.pages.flatMap((page) => page.items) ?? [], [trash.data]);
+
+  if (readOnlyVisitor) return <Navigate to={paths.studio} replace />;
 
   const refresh = () => {
     void client.invalidateQueries({ queryKey: queryKeys.trash });

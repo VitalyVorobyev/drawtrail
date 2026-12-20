@@ -2,7 +2,9 @@
 //!
 //! Features arrive per `docs/BACKLOG.md`.
 
+pub mod access;
 pub mod api;
+pub mod cf_jwt;
 pub mod cli;
 pub mod config;
 pub mod correction;
@@ -11,9 +13,9 @@ pub mod db;
 pub mod derivatives;
 pub mod dump;
 pub mod error;
+pub mod exif;
 pub mod export;
-// Only the macOS HEIC path reads it.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub mod google_photos;
 mod heif;
 pub mod hosts;
 pub mod import;

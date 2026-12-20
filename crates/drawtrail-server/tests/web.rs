@@ -204,7 +204,7 @@ async fn the_web_app_is_served_with_spa_fallback_next_to_the_api() {
         );
         assert_eq!(
             with_host(&named, "studio.example.ts.net", uri).await.0,
-            StatusCode::OK
+            StatusCode::FORBIDDEN
         );
         assert_eq!(
             with_host(&named, "home.example", uri).await.0,
@@ -241,7 +241,7 @@ async fn a_share_that_reaches_the_server_leads_back_into_the_app() {
     let share = Request::builder()
         .method(Method::POST)
         .uri("/share-target")
-        .header(header::HOST, "studio.example.ts.net")
+        .header(header::HOST, "127.0.0.1:4780")
         .header(
             header::CONTENT_TYPE,
             format!("multipart/form-data; boundary={boundary}"),
@@ -259,8 +259,118 @@ async fn a_share_that_reaches_the_server_leads_back_into_the_app() {
         assert_eq!(entries.count(), 0, "{directory}");
     }
 
-    // Where the redirect leads is the app.
+    // Where the redirect leads is the app, with baseline security headers.
     let landed = request(&router, Method::GET, "/?shared=failed").await;
     assert_eq!(landed.status, StatusCode::OK);
     assert_eq!(landed.body, INDEX);
+}
+
+#[tokio::test]
+async fn web_responses_carry_security_headers_and_enforce_cf_jwt() {
+    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+    use drawtrail_server::cf_jwt::{CfAccessVerifier, RsaJwk};
+    use ring::{
+        rand::SystemRandom,
+        signature::{RSA_PKCS1_SHA256, RsaKeyPair},
+    };
+    use serde_json::json;
+
+    let library = TempDir::new().unwrap();
+    let web = TempDir::new().unwrap();
+    std::fs::write(web.path().join("index.html"), INDEX).unwrap();
+    let mut state = AppState::open(library.path()).await.unwrap();
+    state.allowed_hosts = AllowedHosts::parse("drawtrail.example.dev");
+
+    let pair = RsaKeyPair::from_pkcs8(include_bytes!("common/test_rsa_2048.pk8")).unwrap();
+    let jwk = RsaJwk::from_pkcs1_der("k1", pair.public().as_ref()).unwrap();
+    let issuer = "https://family.cloudflareaccess.com";
+    let aud = "test-aud";
+    state.cf_access = Some(std::sync::Arc::new(CfAccessVerifier::with_static_keys(
+        issuer.to_owned(),
+        aud.to_owned(),
+        vec![jwk],
+    )));
+
+    let router = with_web_app(state, web.path());
+
+    // Direct loopback serves the app with security headers without needing a JWT.
+    let local = router
+        .clone()
+        .oneshot(
+            Request::get("/")
+                .header(header::HOST, "127.0.0.1:4780")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(local.status(), StatusCode::OK);
+    assert_eq!(local.headers()[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+    assert_eq!(local.headers()[header::X_FRAME_OPTIONS], "DENY");
+    assert_eq!(local.headers()[header::REFERRER_POLICY], "no-referrer");
+    assert!(
+        local.headers()["permissions-policy"]
+            .to_str()
+            .unwrap()
+            .contains("camera=(self)")
+    );
+    assert!(
+        local.headers()[header::CONTENT_SECURITY_POLICY]
+            .to_str()
+            .unwrap()
+            .contains("frame-ancestors 'none'")
+    );
+
+    // Proxied request without JWT fails closed with 401 and still carries security headers.
+    let denied = router
+        .clone()
+        .oneshot(
+            Request::get("/")
+                .header(header::HOST, "drawtrail.example.dev")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(denied.headers()[header::X_FRAME_OPTIONS], "DENY");
+
+    // Proxied request with a valid signed JWT succeeds.
+    let exp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        + 300;
+    let h = URL_SAFE_NO_PAD
+        .encode(serde_json::to_vec(&json!({ "alg": "RS256", "kid": "k1" })).unwrap());
+    let p = URL_SAFE_NO_PAD.encode(
+        serde_json::to_vec(&json!({
+            "iss": issuer,
+            "aud": aud,
+            "exp": exp,
+            "email": "parent@example.com"
+        }))
+        .unwrap(),
+    );
+    let input = format!("{h}.{p}");
+    let mut sig = vec![0u8; pair.public().modulus_len()];
+    pair.sign(
+        &RSA_PKCS1_SHA256,
+        &SystemRandom::new(),
+        input.as_bytes(),
+        &mut sig,
+    )
+    .unwrap();
+    let jwt = format!("{input}.{}", URL_SAFE_NO_PAD.encode(sig));
+    let allowed = router
+        .oneshot(
+            Request::get("/")
+                .header(header::HOST, "drawtrail.example.dev")
+                .header("cf-access-jwt-assertion", jwt)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(allowed.status(), StatusCode::OK);
 }

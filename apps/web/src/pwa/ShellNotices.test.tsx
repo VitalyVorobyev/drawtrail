@@ -208,3 +208,16 @@ test("the Photograph shortcut lands on one big button for the camera", async () 
   expect(screen.queryByRole("dialog", { name: t("capture.launch.title") })).toBeNull();
   expect(await screen.findByRole("heading", { name: t("wall.empty.title") })).toBeTruthy();
 });
+
+test("when sign-in expires, the shell offers a link to sign back in", async () => {
+  actAs(artist.id);
+  stubServer(server);
+  renderApp();
+  await screen.findByRole("heading", { name: t("wall.empty.title") });
+  expect(screen.queryByText(t("auth.banner"))).toBeNull();
+
+  reportStatus(401);
+  expect(await screen.findByText(t("auth.banner"))).toBeTruthy();
+  const link = screen.getByRole("link", { name: t("auth.signIn") });
+  expect(link.getAttribute("href")).toBe("/cdn-cgi/access/login");
+});

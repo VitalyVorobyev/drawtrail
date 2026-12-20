@@ -25,6 +25,11 @@ export function isApiPath(pathname: string): boolean {
   return pathname === "/api" || pathname.startsWith("/api/");
 }
 
+/** Cloudflare-managed paths (Access login, callback, logout) must always hit the network. */
+export function isCloudflarePath(pathname: string): boolean {
+  return pathname === "/cdn-cgi" || pathname.startsWith("/cdn-cgi/");
+}
+
 export function routeRequest(request: RequestFacts, origin: string, precached: ReadonlySet<string>): SwRoute {
   const { method, mode, url } = request;
   if (url.origin !== origin) return "network";
@@ -32,6 +37,8 @@ export function routeRequest(request: RequestFacts, origin: string, precached: R
   if (method !== "GET") return "network";
   // Includes links that download from the API, such as the export.
   if (isApiPath(url.pathname)) return "network";
+  // Cloudflare Access login/callback/logout navigations must never return the cached shell.
+  if (isCloudflarePath(url.pathname)) return "network";
   if (precached.has(url.pathname)) return "precache";
   // A file that is not part of this build (an asset of a newer one, a typo) is the server's to answer.
   if (mode === "navigate") return "shell";

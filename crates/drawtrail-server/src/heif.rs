@@ -8,21 +8,174 @@
 
 use std::{
     fs::File,
-    io::{self, BufReader, Read},
+    io::{self, BufReader, Read, Seek, SeekFrom},
     path::Path,
 };
 
 /// A `meta` box larger than this is not read. Real ones are a few kilobytes.
 const MAX_META_BYTES: u64 = 4 * 1024 * 1024;
 
+/// Maximum EXIF item payload we will read from a HEIF file.
+const MAX_EXIF_BYTES: u64 = 2 * 1024 * 1024;
+
 /// Top-level boxes looked at before giving up. Real files have three or four.
 const MAX_TOP_LEVEL_BOXES: usize = 1024;
 
 /// True when the primary image of the HEIF file at `path` is turned by 90 or 270 degrees, so
 /// that its displayed width is its stored height.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn quarter_turned(path: &Path) -> io::Result<bool> {
     let mut file = BufReader::new(File::open(path)?);
     Ok(read_meta(&mut file)?.is_some_and(|meta| primary_quarter_turned(&meta)))
+}
+
+/// Returns the raw TIFF bytes of the first `Exif` item in a HEIF file, if present.
+///
+/// Per ISO/IEC 23008-12 Annex A.2.1, an `Exif` item starts with a 4-byte big-endian
+/// `exif_tiff_header_offset`, followed by that many bytes (often `Exif\0\0`), then the TIFF
+/// header. Anything missing, oversized, or malformed returns `Ok(None)`.
+pub fn exif_bytes(path: &Path) -> io::Result<Option<Vec<u8>>> {
+    let mut file = BufReader::new(File::open(path)?);
+    let Some(meta) = read_meta(&mut file)? else {
+        return Ok(None);
+    };
+    let Some((offset, length)) = exif_item_extent(&meta) else {
+        return Ok(None);
+    };
+    if !(4..=MAX_EXIF_BYTES).contains(&length) {
+        return Ok(None);
+    }
+    file.seek(SeekFrom::Start(offset))?;
+    let mut payload = Vec::new();
+    file.take(length).read_to_end(&mut payload)?;
+    if payload.len() < 4 {
+        return Ok(None);
+    }
+    let header_offset =
+        u32::from_be_bytes([payload[0], payload[1], payload[2], payload[3]]) as usize;
+    let tiff_start = 4usize.checked_add(header_offset);
+    let Some(tiff_start) = tiff_start.filter(|start| *start < payload.len()) else {
+        return Ok(None);
+    };
+    Ok(Some(payload[tiff_start..].to_vec()))
+}
+
+/// Finds the first `(file_offset, length)` of an `Exif` item in a HEIF `meta` payload.
+fn exif_item_extent(meta: &[u8]) -> Option<(u64, u64)> {
+    let children = meta.get(4..)?;
+    let mut exif_id = None;
+    let mut iloc = None;
+    for (kind, payload) in boxes(children) {
+        match &kind {
+            b"iinf" => exif_id = find_exif_item_id(payload),
+            b"iloc" => iloc = Some(payload),
+            _ => {}
+        }
+    }
+    find_item_location(iloc?, exif_id?)
+}
+
+fn find_exif_item_id(iinf: &[u8]) -> Option<u32> {
+    let mut cursor = Cursor(iinf);
+    let (version, _) = cursor.full_box()?;
+    let count = if version == 0 {
+        u32::from(cursor.u16()?)
+    } else {
+        cursor.u32()?
+    };
+    for (index, (kind, payload)) in boxes(cursor.0).enumerate() {
+        if index >= count as usize {
+            break;
+        }
+        if &kind != b"infe" {
+            continue;
+        }
+        let mut entry = Cursor(payload);
+        let (infe_version, _) = entry.full_box()?;
+        let item_id = if infe_version == 2 {
+            u32::from(entry.u16()?)
+        } else if infe_version == 3 {
+            entry.u32()?
+        } else {
+            continue;
+        };
+        let _protection_index = entry.u16()?;
+        let item_type = entry.take::<4>()?;
+        if &item_type == b"Exif" {
+            return Some(item_id);
+        }
+    }
+    None
+}
+
+fn read_sized_be(cursor: &mut Cursor<'_>, size: u8) -> Option<u64> {
+    let mut value = 0u64;
+    match size {
+        0 | 4 | 8 => {
+            for _ in 0..size {
+                value = (value << 8) | u64::from(cursor.u8()?);
+            }
+            Some(value)
+        }
+        _ => None,
+    }
+}
+
+fn find_item_location(iloc: &[u8], wanted_id: u32) -> Option<(u64, u64)> {
+    let mut cursor = Cursor(iloc);
+    let (version, _) = cursor.full_box()?;
+    if version > 2 {
+        return None;
+    }
+    let sizes = cursor.u8()?;
+    let offset_size = sizes >> 4;
+    let length_size = sizes & 0x0f;
+    let second = cursor.u8()?;
+    let base_offset_size = second >> 4;
+    let index_size = if version == 1 || version == 2 {
+        second & 0x0f
+    } else {
+        0
+    };
+    let item_count = if version < 2 {
+        u32::from(cursor.u16()?)
+    } else {
+        cursor.u32()?
+    };
+    for _ in 0..item_count {
+        let item_id = if version < 2 {
+            u32::from(cursor.u16()?)
+        } else {
+            cursor.u32()?
+        };
+        let construction_method = if version == 1 || version == 2 {
+            cursor.u16()? & 0x000f
+        } else {
+            0
+        };
+        let data_ref_index = cursor.u16()?;
+        let base_offset = read_sized_be(&mut cursor, base_offset_size)?;
+        let extent_count = cursor.u16()?;
+        let mut first_extent = None;
+        for _ in 0..extent_count {
+            if version == 1 || version == 2 {
+                let _index = read_sized_be(&mut cursor, index_size)?;
+            }
+            let extent_offset = read_sized_be(&mut cursor, offset_size)?;
+            let extent_length = read_sized_be(&mut cursor, length_size)?;
+            if first_extent.is_none() {
+                first_extent = Some((base_offset.checked_add(extent_offset)?, extent_length));
+            }
+        }
+        if item_id == wanted_id {
+            // Only file-offset items (method 0, self-contained data_ref_index 0).
+            if construction_method != 0 || data_ref_index != 0 {
+                return None;
+            }
+            return first_extent;
+        }
+    }
+    None
 }
 
 /// Reads exactly `buffer.len()` bytes; `false` when the file ends first.
@@ -312,5 +465,57 @@ mod tests {
         assert!(turned(&whole));
         assert!(!turned(&whole[..whole.len() - 3]));
         assert!(!turned(&boxed(b"meta", &[0, 0])));
+    }
+
+    #[test]
+    fn exif_item_is_extracted_from_heif_meta_iinf_iloc() {
+        let ftyp = boxed(b"ftyp", b"heic\0\0\0\0mif1heic");
+        let tiff = b"II*\0\x08\0\0\0";
+        // Annex A.2.1: 4-byte offset to TIFF header (0 means TIFF starts immediately; 6 skips Exif\0\0).
+        let exif_payload = [0u32.to_be_bytes().as_slice(), b"Exif\0\0", tiff].concat();
+        // Replace offset 0 with 6 so the skipped prefix is validated too.
+        let mut exif_item = 6u32.to_be_bytes().to_vec();
+        exif_item.extend_from_slice(&exif_payload[4..]);
+        let mdat = boxed(b"mdat", &exif_item);
+        let exif_file_offset = u32::try_from(ftyp.len() + 8).unwrap();
+        let exif_len = u32::try_from(exif_item.len()).unwrap();
+
+        let infe = boxed(
+            b"infe",
+            &[
+                &[2, 0, 0, 0][..],
+                &42u16.to_be_bytes(),
+                &0u16.to_be_bytes(),
+                b"Exif",
+                b"\0",
+            ]
+            .concat(),
+        );
+        let iinf = boxed(
+            b"iinf",
+            &[&[0, 0, 0, 0][..], &1u16.to_be_bytes(), &infe].concat(),
+        );
+        let mut iloc_body = vec![0, 0, 0, 0]; // version 0, flags 0
+        iloc_body.push(0x44); // offset_size=4, length_size=4
+        iloc_body.push(0x00); // base_offset_size=0, reserved=0
+        iloc_body.extend_from_slice(&1u16.to_be_bytes()); // item_count=1
+        iloc_body.extend_from_slice(&42u16.to_be_bytes()); // item_id=42
+        iloc_body.extend_from_slice(&0u16.to_be_bytes()); // data_reference_index=0
+        iloc_body.extend_from_slice(&1u16.to_be_bytes()); // extent_count=1
+        iloc_body.extend_from_slice(&exif_file_offset.to_be_bytes());
+        iloc_body.extend_from_slice(&exif_len.to_be_bytes());
+        let iloc = boxed(b"iloc", &iloc_body);
+        let meta = boxed(b"meta", &[&[0, 0, 0, 0][..], &iinf, &iloc].concat());
+        let bytes = [ftyp, mdat, meta].concat();
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("photo.heic");
+        std::fs::write(&path, bytes).unwrap();
+        assert_eq!(exif_bytes(&path).unwrap().as_deref(), Some(tiff.as_slice()));
+
+        // A file with no meta box has no EXIF.
+        let empty = dir.path().join("empty.heic");
+        std::fs::write(&empty, b"\0\0\0\x18ftypheic\0\0\0\0").unwrap();
+        assert_eq!(exif_bytes(&empty).unwrap(), None);
     }
 }

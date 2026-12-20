@@ -1,15 +1,15 @@
-import { Monitor, Smartphone } from "lucide-react";
+import { LogIn, Monitor, Smartphone } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { ReactNode } from "react";
 import { Link } from "react-router";
 
 import { setActingProfile } from "../api/client";
-import { useProfiles } from "../api/queries";
+import { useLibrary, useProfiles } from "../api/queries";
 import { PROFILE_KEY, readStored, writeStored } from "../lib/storage";
 import { t } from "../messages";
 import { paths } from "../paths";
 import { LOCAL_COPY_URL, offerLocalCopyHere } from "../pwa/localCopy";
-import { getReachability, subscribeReachability } from "../pwa/reachability";
+import { ACCESS_LOGIN_URL, getReachability, subscribeReachability } from "../pwa/reachability";
 import { useAutoRetry } from "../pwa/useAutoRetry";
 import { Button } from "../ui/Button";
 import { EmptyState } from "../ui/EmptyState";
@@ -30,6 +30,7 @@ import type { ProfileContextValue } from "./ProfileContext";
  * in the outbox. The server's answer replaces the copy when it comes.
  */
 export function ProfileProvider({ children }: { children: ReactNode }) {
+  const library = useLibrary();
   const profiles = useProfiles();
   const [cached] = useState(readCachedProfiles);
   const [chosenId, setChosenId] = useState<string | null>(() => readStored(PROFILE_KEY));
@@ -43,11 +44,16 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
   const list = fresh ?? cached;
   // The app opens from the device even when the home server is out of reach (the service worker):
   // say so at the first unanswered request, and keep asking until it answers.
-  const unreachable = useSyncExternalStore(subscribeReachability, getReachability, getReachability) === "unreachable";
-  const failed = !list && (profiles.isError || unreachable);
+  const reachability = useSyncExternalStore(subscribeReachability, getReachability, getReachability);
+  const authRequired = reachability === "auth_required";
+  const unreachable = reachability === "unreachable";
+  const failed = !list && (profiles.isError || unreachable) && !authRequired;
   const { refetch } = profiles;
   useAutoRetry(failed, () => void refetch());
-  const acting = list?.find((profile) => profile.id === chosenId) ?? null;
+  const readOnlyVisitor = library.data?.role === "primary" && library.data.can_write === false;
+  // Wait for library access info before flashing "Who's here?" to a read-only visitor.
+  const waitingForRole = !chosenId && library.isPending && !library.isError && !authRequired && !unreachable;
+  const acting = list?.find((profile) => profile.id === chosenId) ?? (readOnlyVisitor ? (list?.[0] ?? null) : null);
 
   const choose = useCallback((id: string) => {
     setActingProfile(id);
@@ -73,10 +79,16 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
     };
   }, [list, acting, choose, storedArtist, setDeviceArtist]);
 
-  if (!list) {
+  if (!list || (!value && waitingForRole)) {
     return (
       <main className="grid min-h-dvh place-items-center pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
-        {failed ? <Unreachable onRetry={() => void refetch()} /> : <Spinner label={t("common.loading")} className="text-ink-muted" />}
+        {authRequired ? (
+          <AuthRequired />
+        ) : failed ? (
+          <Unreachable onRetry={() => void refetch()} />
+        ) : (
+          <Spinner label={t("common.loading")} className="text-ink-muted" />
+        )}
       </main>
     );
   }
@@ -107,6 +119,25 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
         </Link>
       </Sheet>
     </ProfileContext>
+  );
+}
+
+/** Cloudflare Access needs a fresh sign-in before the studio can load its profiles. */
+function AuthRequired() {
+  return (
+    <EmptyState
+      title={t("auth.banner")}
+      body={t("auth.banner.hint")}
+      action={
+        <a
+          href={ACCESS_LOGIN_URL}
+          className="inline-flex h-11 items-center gap-2 rounded-pill bg-accent px-5 font-display font-semibold text-accent-ink hover:opacity-95"
+        >
+          <LogIn size={18} aria-hidden="true" />
+          {t("auth.signIn")}
+        </a>
+      }
+    />
   );
 }
 

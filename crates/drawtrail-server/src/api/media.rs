@@ -4,13 +4,15 @@
 use std::io::SeekFrom;
 
 use axum::{
+    Extension,
     body::Body,
     extract::{Path, State},
     http::{
         HeaderMap, HeaderValue, StatusCode,
         header::{
-            ACCEPT_RANGES, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, ETAG,
-            IF_NONE_MATCH, RANGE, X_CONTENT_TYPE_OPTIONS,
+            ACCEPT_RANGES, CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_RANGE,
+            CONTENT_SECURITY_POLICY, CONTENT_TYPE, ETAG, IF_NONE_MATCH, RANGE,
+            X_CONTENT_TYPE_OPTIONS,
         },
     },
     response::{IntoResponse, Response},
@@ -21,10 +23,12 @@ use tokio::{
 };
 use tokio_util::io::ReaderStream;
 
+use super::forbidden;
 use crate::{
+    access::CallerKind,
     derivatives::{DERIVATIVE_MIME, DerivativeError, Variant},
     error::{ApiError, ErrorBody},
-    media::{MIME_OCTET_STREAM, is_sha256},
+    media::{MIME_OCTET_STREAM, is_safe_inline_mime, is_sha256},
     state::AppState,
 };
 
@@ -36,21 +40,55 @@ pub struct FileBytes(Vec<u8>);
 
 const IMMUTABLE: HeaderValue = HeaderValue::from_static("private, max-age=31536000, immutable");
 const REVALIDATE: HeaderValue = HeaderValue::from_static("private, no-cache");
+const MEDIA_CSP: HeaderValue =
+    HeaderValue::from_static("default-src 'none'; sandbox; frame-ancestors 'none'");
 
-/// MIME type of the asset with this hash, or `not_found`. Only files with an asset row are served.
-async fn asset_mime(state: &AppState, sha256: &str) -> Result<String, ApiError> {
+/// MIME type of the asset with this hash, or `not_found`. Only files with an asset row are served;
+/// when `include_trashed` is false, hashes belonging solely to trashed artworks return `not_found`.
+async fn asset_mime(
+    state: &AppState,
+    sha256: &str,
+    include_trashed: bool,
+) -> Result<String, ApiError> {
     if !is_sha256(sha256) {
         return Err(ApiError::not_found());
     }
-    // The same bytes may also be attached somewhere as an opaque file; prefer a recognised type.
-    sqlx::query_scalar(
-        "SELECT mime_type FROM media_asset WHERE sha256 = ?1 ORDER BY mime_type = ?2, id LIMIT 1",
+    let query = if include_trashed {
+        // The same bytes may also be attached somewhere as an opaque file; prefer a recognised type.
+        sqlx::query_scalar(
+            "SELECT mime_type FROM media_asset WHERE sha256 = ?1 ORDER BY mime_type = ?2, id LIMIT 1",
+        )
+    } else {
+        sqlx::query_scalar(
+            "SELECT m.mime_type FROM media_asset m \
+             LEFT JOIN page p ON p.id = m.page_id \
+             JOIN artwork a ON a.id = COALESCE(m.artwork_id, p.artwork_id) \
+             WHERE m.sha256 = ?1 AND a.trashed_at IS NULL \
+             ORDER BY m.mime_type = ?2, m.id LIMIT 1",
+        )
+    };
+    query
+        .bind(sha256)
+        .bind(MIME_OCTET_STREAM)
+        .fetch_optional(&state.db)
+        .await?
+        .ok_or(ApiError::not_found())
+}
+
+/// Whether a read-only visitor may stream the raw bytes of `sha256` (audio stories and
+/// timelapse videos on live works; never raw GPS-bearing image originals or `native_source` files).
+async fn readable_as_raw_by_guest(state: &AppState, sha256: &str) -> Result<bool, ApiError> {
+    let allowed: Option<i64> = sqlx::query_scalar(
+        "SELECT 1 FROM media_asset m \
+         LEFT JOIN page p ON p.id = m.page_id \
+         JOIN artwork a ON a.id = COALESCE(m.artwork_id, p.artwork_id) \
+         WHERE m.sha256 = ?1 AND a.trashed_at IS NULL AND m.role IN ('audio', 'timelapse') \
+         LIMIT 1",
     )
     .bind(sha256)
-    .bind(MIME_OCTET_STREAM)
     .fetch_optional(&state.db)
-    .await?
-    .ok_or(ApiError::not_found())
+    .await?;
+    Ok(allowed.is_some())
 }
 
 fn header(value: &str) -> HeaderValue {
@@ -126,14 +164,21 @@ fn parse_range(header: Option<&HeaderValue>, len: u64) -> Range {
 )]
 pub async fn get_original(
     State(state): State<AppState>,
+    caller: Option<Extension<CallerKind>>,
     Path(sha256): Path<String>,
     request_headers: HeaderMap,
 ) -> Result<Response, ApiError> {
-    let mime = asset_mime(&state, &sha256).await?;
+    let caller = caller.map_or(CallerKind::Writer, |Extension(kind)| kind);
+    let mime = asset_mime(&state, &sha256, caller.can_see_trashed()).await?;
+    if !caller.can_read_raw_originals() && !readable_as_raw_by_guest(&state, &sha256).await? {
+        return Err(forbidden("read_only_access"));
+    }
     let etag = header(&format!("\"{sha256}\""));
     let mut headers = HeaderMap::new();
     headers.insert(CACHE_CONTROL, IMMUTABLE);
     headers.insert(ETAG, etag.clone());
+    headers.insert(CONTENT_SECURITY_POLICY, MEDIA_CSP);
+    headers.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     if request_headers.get(IF_NONE_MATCH) == Some(&etag) {
         return Ok((StatusCode::NOT_MODIFIED, headers).into_response());
     }
@@ -144,9 +189,13 @@ pub async fn get_original(
         Err(err) => return Err(ApiError::internal("original missing", err)),
     };
     let len = file.metadata().await?.len();
-    headers.insert(CONTENT_TYPE, header(&mime));
+    if is_safe_inline_mime(&mime) {
+        headers.insert(CONTENT_TYPE, header(&mime));
+    } else {
+        headers.insert(CONTENT_TYPE, HeaderValue::from_static(MIME_OCTET_STREAM));
+        headers.insert(CONTENT_DISPOSITION, HeaderValue::from_static("attachment"));
+    }
     headers.insert(ACCEPT_RANGES, HeaderValue::from_static("bytes"));
-    headers.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
 
     let (status, start, count) = match parse_range(request_headers.get(RANGE), len) {
         Range::Full => (StatusCode::OK, 0, len),
@@ -176,8 +225,9 @@ async fn derivative(
     state: &AppState,
     sha256: &str,
     variant: Variant,
+    caller: CallerKind,
 ) -> Result<Response, ApiError> {
-    let mime = asset_mime(state, sha256).await?;
+    let mime = asset_mime(state, sha256, caller.can_see_trashed()).await?;
     let path = state
         .derivatives
         .ensure(sha256, &mime, variant)
@@ -214,6 +264,8 @@ pub(super) async fn serve_derivative(
     );
     headers.insert(CONTENT_TYPE, HeaderValue::from_static(DERIVATIVE_MIME));
     headers.insert(CONTENT_LENGTH, HeaderValue::from(len));
+    headers.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    headers.insert(CONTENT_SECURITY_POLICY, MEDIA_CSP);
     Ok((headers, Body::from_stream(ReaderStream::new(file))).into_response())
 }
 
@@ -231,9 +283,11 @@ pub(super) async fn serve_derivative(
 )]
 pub async fn get_thumb(
     State(state): State<AppState>,
+    caller: Option<Extension<CallerKind>>,
     Path(sha256): Path<String>,
 ) -> Result<Response, ApiError> {
-    derivative(&state, &sha256, Variant::Thumb).await
+    let caller = caller.map_or(CallerKind::Writer, |Extension(kind)| kind);
+    derivative(&state, &sha256, Variant::Thumb, caller).await
 }
 
 #[utoipa::path(
@@ -250,9 +304,11 @@ pub async fn get_thumb(
 )]
 pub async fn get_preview(
     State(state): State<AppState>,
+    caller: Option<Extension<CallerKind>>,
     Path(sha256): Path<String>,
 ) -> Result<Response, ApiError> {
-    derivative(&state, &sha256, Variant::Preview).await
+    let caller = caller.map_or(CallerKind::Writer, |Extension(kind)| kind);
+    derivative(&state, &sha256, Variant::Preview, caller).await
 }
 
 #[cfg(test)]

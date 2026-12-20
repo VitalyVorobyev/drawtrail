@@ -1,7 +1,7 @@
 //! Pages of an artwork: order, label, removal, the correction recipe and the page as shown.
 
 use axum::{
-    Json,
+    Extension, Json,
     extract::{Path, Query, State, rejection::JsonRejection},
     http::StatusCode,
     response::Response,
@@ -16,7 +16,8 @@ use super::{
     clean_text, conflict, json_body, live_artwork, media, nullable, parse_id,
 };
 use crate::{
-    correction::{Correction, InvalidCorrection},
+    access::CallerKind,
+    correction::{Correction, InvalidCorrection, ToneCurves},
     db,
     derivatives::Variant,
     error::{ApiError, ErrorBody},
@@ -48,6 +49,9 @@ pub struct CorrectionInput {
     pub corners: [[f64; 2]; 4],
     /// Clockwise quarter turns applied after straightening: 0 to 3.
     pub quarter_turns: u8,
+    /// Optional non-destructive tone curves (Master RGB + R/G/B channels).
+    #[serde(default)]
+    pub curves: Option<ToneCurves>,
 }
 
 /// Resolves a path parameter to a page of an artwork that can be changed.
@@ -229,12 +233,16 @@ struct PageImage {
     width: Option<i64>,
     height: Option<i64>,
     correction: Option<String>,
+    trashed: bool,
 }
 
 async fn page_image(db: &SqlitePool, page_id: &str) -> Result<Option<PageImage>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT m.sha256, m.mime_type, m.width, m.height, p.correction \
-         FROM page p JOIN media_asset m ON m.page_id = p.id \
+        "SELECT m.sha256, m.mime_type, m.width, m.height, p.correction, \
+                a.trashed_at IS NOT NULL AS trashed \
+         FROM page p \
+         JOIN artwork a ON a.id = p.artwork_id \
+         JOIN media_asset m ON m.page_id = p.id \
          WHERE p.id = ?1 AND m.role IN ('original', 'render') \
          ORDER BY m.id LIMIT 1",
     )
@@ -306,10 +314,12 @@ pub async fn put_correction(
         .and_then(|(width, height)| Some((u32::try_from(width).ok()?, u32::try_from(height).ok()?)))
         .ok_or_else(undecodable)?;
     let correction =
-        Correction::new(input.corners, input.quarter_turns, size).map_err(|err| match err {
-            InvalidCorrection::Corners => ApiError::invalid("corners"),
-            InvalidCorrection::QuarterTurns => ApiError::invalid("quarter_turns"),
-        })?;
+        Correction::new_with_curves(input.corners, input.quarter_turns, input.curves, size)
+            .map_err(|err| match err {
+                InvalidCorrection::Corners => ApiError::invalid("corners"),
+                InvalidCorrection::QuarterTurns => ApiError::invalid("quarter_turns"),
+                InvalidCorrection::Curves => ApiError::invalid("curves"),
+            })?;
 
     store_correction(
         &state,
@@ -375,11 +385,15 @@ async fn shown(
     id: &str,
     query: &ShownQuery,
     variant: Variant,
+    caller: CallerKind,
 ) -> Result<Response, ApiError> {
     let page_id = parse_id(id).ok_or(ApiError::not_found())?;
     let image = page_image(&state.db, &page_id)
         .await?
         .ok_or(ApiError::not_found())?;
+    if image.trashed && !caller.can_see_trashed() {
+        return Err(ApiError::not_found());
+    }
     let correction = parse_correction(image.correction.as_deref())?;
     let (path, current) = match &correction {
         Some(correction) => (
@@ -416,10 +430,12 @@ async fn shown(
 )]
 pub async fn get_page_thumb(
     State(state): State<AppState>,
+    caller: Option<Extension<CallerKind>>,
     Path(id): Path<String>,
     Query(query): Query<ShownQuery>,
 ) -> Result<Response, ApiError> {
-    shown(&state, &id, &query, Variant::Thumb).await
+    let caller = caller.map_or(CallerKind::Writer, |Extension(kind)| kind);
+    shown(&state, &id, &query, Variant::Thumb, caller).await
 }
 
 #[utoipa::path(
@@ -436,8 +452,10 @@ pub async fn get_page_thumb(
 )]
 pub async fn get_page_preview(
     State(state): State<AppState>,
+    caller: Option<Extension<CallerKind>>,
     Path(id): Path<String>,
     Query(query): Query<ShownQuery>,
 ) -> Result<Response, ApiError> {
-    shown(&state, &id, &query, Variant::Preview).await
+    let caller = caller.map_or(CallerKind::Writer, |Extension(kind)| kind);
+    shown(&state, &id, &query, Variant::Preview, caller).await
 }

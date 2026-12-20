@@ -3,7 +3,7 @@ import { Download, FileBox, Film, Trash2 } from "lucide-react";
 import { useId, useState } from "react";
 
 import { errorMessage } from "../api/errors";
-import { queryKeys, useArtworkWrite } from "../api/queries";
+import { queryKeys, useArtworkWrite, useReadOnlyVisitor } from "../api/queries";
 import { deleteAttachment } from "../api/studio";
 import type { ArtworkDetail, Asset } from "../api/types";
 import { uploadAttachment } from "../api/upload";
@@ -35,7 +35,8 @@ export function Attachments({ detail, readOnly = false }: { detail: ArtworkDetai
   const headingId = useId();
   const [progress, setProgress] = useState<number | null>(null);
   const remove = useArtworkWrite(deleteAttachment);
-  const files = attachmentsOf(detail);
+  const readOnlyVisitor = useReadOnlyVisitor();
+  const files = attachmentsOf(detail).filter((asset) => !readOnlyVisitor || asset.role !== "native_source");
 
   const attach = async (role: "native_source" | "timelapse", file: File | undefined) => {
     if (!file || progress !== null) return;
@@ -81,14 +82,16 @@ export function Attachments({ detail, readOnly = false }: { detail: ArtworkDetai
                 >
                   <Download size={18} aria-hidden="true" />
                 </a>
-                <IconButton
-                  label={t("files.remove", { name })}
-                  className="size-9! pointer-coarse:size-11!"
-                  disabled={remove.isPending}
-                  onClick={() => remove.mutate(asset.id)}
-                >
-                  <Trash2 size={16} />
-                </IconButton>
+                {readOnly ? null : (
+                  <IconButton
+                    label={t("files.remove", { name })}
+                    className="size-9! pointer-coarse:size-11!"
+                    disabled={remove.isPending}
+                    onClick={() => remove.mutate(asset.id)}
+                  >
+                    <Trash2 size={16} />
+                  </IconButton>
+                )}
               </li>
             );
           })}

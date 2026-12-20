@@ -1,7 +1,7 @@
 import { ImageLayer, ImageStage, useStage, useStageDrag } from "@vitavision/stage2d";
 import type { Box, StageView } from "@vitavision/stage2d";
-import { RotateCw, Undo2 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { Crop, RotateCw, SlidersHorizontal, Undo2 } from "lucide-react";
+import { useCallback, useMemo, useState } from "react";
 import type { KeyboardEvent } from "react";
 
 import { errorMessage } from "../api/errors";
@@ -11,8 +11,12 @@ import type { ArtworkDetail, Page } from "../api/types";
 import { cn } from "../lib/cn";
 import { t } from "../messages";
 import { Button } from "../ui/Button";
+import { HistogramCurves } from "./HistogramCurves";
 import { CORNER_NAMES, cornersForApi, defaultQuad, isValidQuad, moveCorner, quadFromCorners, topSide } from "./quad";
 import type { Corner, Quad, Size } from "./quad";
+import { draftFromCurves, emptyCurvesDraft, isFullFrameQuad, normalizeCurves } from "./toneCurve";
+import type { HistogramData, ToneCurvesDraft } from "./toneCurve";
+import { TonePreviewCanvas } from "./TonePreviewCanvas";
 
 /** Long edge of the server's preview derivative. */
 const PREVIEW_EDGE = 2000;
@@ -21,6 +25,8 @@ const LOUPE = 132;
 const LOUPE_ZOOM = 3;
 /** Arrow keys move a corner this many screen pixels; with Shift, ten times as far. */
 const NUDGE = 1;
+
+export type EditorTab = "crop" | "tone";
 
 /** The photo as imported for a page: the editor always works on the uncorrected picture. */
 export function sourceOf(page: Page): { size: Size; previewUrl: string } | null {
@@ -163,30 +169,60 @@ function Loupe({ at, source, view, onLeft }: { at: Corner; source: { size: Size;
 
 export interface CorrectionEditorProps {
   page: Page;
+  /** Which tab opens first. Defaults to Straighten & crop. */
+  initialTab?: EditorTab;
   /** Called when the editor is done; with the work when something was saved. */
   onClose: (saved?: ArtworkDetail) => void;
 }
 
 /**
- * Straighten and crop: four corners dragged onto the sheet's corners, and quarter turns. Shows
- * the photo as imported and stores a recipe (`PUT /pages/{id}/correction`); the server makes the
- * straightened picture from the original, which is never changed.
+ * Unified non-destructive photo editor: Straighten & crop (four corners + quarter turns) and
+ * Tone & curves (histogram + monotone cubic RGB/R/G/B curves). Stores one recipe on the page
+ * (`PUT /pages/{id}/correction`); the original bytes are never modified.
  */
-export function CorrectionEditor({ page, onClose }: CorrectionEditorProps) {
+export function CorrectionEditor({ page, initialTab = "crop", onClose }: CorrectionEditorProps) {
   const source = useMemo(() => sourceOf(page), [page]);
   const size = source?.size ?? { width: 1, height: 1 };
+  const [tab, setTab] = useState<EditorTab>(initialTab);
   const [shape, setShape] = useState<Quad>(() => (page.correction ? quadFromCorners(page.correction.corners) : null) ?? defaultQuad(size));
   const [turns, setTurns] = useState(page.correction?.quarter_turns ?? 0);
+  const [curves, setCurves] = useState<ToneCurvesDraft>(() => draftFromCurves(page.correction?.curves));
   const [view, setView] = useState<StageView | null>(null);
   const [box, setBox] = useState<Box | null>(null);
   const [grabbed, setGrabbed] = useState<number | null>(null);
-  const save = useArtworkWrite(() => putCorrection(page.id, { corners: cornersForApi(shape, size), quarter_turns: turns }));
+  const [baseHistogram, setBaseHistogram] = useState<HistogramData | null>(null);
+  const [liveHistogram, setLiveHistogram] = useState<HistogramData | null>(null);
+
+  const onHistograms = useCallback((base: HistogramData | null, live: HistogramData | null) => {
+    setBaseHistogram(base);
+    setLiveHistogram(live);
+  }, []);
+
+  const save = useArtworkWrite(() => {
+    const normalizedCurves = normalizeCurves(curves);
+    return putCorrection(page.id, {
+      corners: cornersForApi(shape, size),
+      quarter_turns: turns,
+      ...(normalizedCurves ? { curves: normalizedCurves } : {}),
+    });
+  });
   const reset = useArtworkWrite(() => deleteCorrection(page.id));
 
   const valid = isValidQuad(shape, size);
   const busy = save.isPending || reset.isPending;
   const held = grabbed === null ? undefined : shape[grabbed];
   const problem = save.isError ? errorMessage(save.error) : reset.isError ? errorMessage(reset.error) : null;
+
+  const handleSave = () => {
+    const normalizedCurves = normalizeCurves(curves);
+    const isIdentity = isFullFrameQuad(shape, size) && turns === 0 && normalizedCurves === null;
+    if (isIdentity) {
+      if (page.correction) reset.mutate(undefined, { onSuccess: (detail) => onClose(detail) });
+      else onClose();
+      return;
+    }
+    save.mutate(undefined, { onSuccess: (detail) => onClose(detail) });
+  };
 
   if (!source) {
     return (
@@ -205,35 +241,79 @@ export function CorrectionEditor({ page, onClose }: CorrectionEditorProps) {
 
   return (
     <section aria-label={t("correction.title")} className="flex min-h-0 flex-1 flex-col">
-      <header className="px-4 pt-3 pb-2 text-center">
-        <h2 className="text-lead">{t("correction.title")}</h2>
-        <p className="text-small text-stage-ink-muted">{t("correction.hint")}</p>
+      <header className="flex flex-col items-center gap-2 px-4 pt-3 pb-2 text-center">
+        <h2 className="sr-only">{t("correction.title")}</h2>
+        <div role="tablist" aria-label={t("correction.title")} className="flex gap-1 rounded-pill bg-stage-raised p-1">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "crop"}
+            onClick={() => setTab("crop")}
+            className={cn(
+              "flex h-10 items-center gap-1.5 rounded-pill px-4 font-display text-small font-semibold transition-colors",
+              tab === "crop" ? "bg-stage-ink text-stage" : "text-stage-ink-muted hover:text-stage-ink",
+            )}
+          >
+            <Crop size={16} aria-hidden="true" />
+            <span>{t("correction.tab.crop")}</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "tone"}
+            onClick={() => setTab("tone")}
+            className={cn(
+              "flex h-10 items-center gap-1.5 rounded-pill px-4 font-display text-small font-semibold transition-colors",
+              tab === "tone" ? "bg-stage-ink text-stage" : "text-stage-ink-muted hover:text-stage-ink",
+            )}
+          >
+            <SlidersHorizontal size={16} aria-hidden="true" />
+            <span>{t("correction.tab.tone")}</span>
+          </button>
+        </div>
+        <p className="text-small text-stage-ink-muted">{tab === "crop" ? t("correction.hint") : t("correction.tone.hint")}</p>
       </header>
 
-      <div className="relative min-h-0 flex-1">
-        <ImageStage
-          image={size}
-          view={view}
-          onView={(next, change) => {
-            setView(next);
-            setBox(change.box);
-          }}
-          initialView="fit"
-          fit={{ padding: 36 }}
-          doubleClickFit={false}
-          panKeys={false}
-          clamp={{ minScaleVsFit: 0.6, maxScale: 8 }}
-          label={t("correction.stage")}
-          className="rounded-none border-0 bg-transparent focus-visible:outline-3 focus-visible:-outline-offset-4 focus-visible:outline-stage-ink-muted focus-visible:ring-0"
-        >
-          <ImageLayer preview={{ src: source.previewUrl, width: previewWidth }} alt="" pixelatedAbove={8} />
-          <QuadLayer shape={shape} size={size} quarterTurns={turns} onChange={setShape} onGrab={setGrabbed} valid={valid} />
-        </ImageStage>
-        {/* The loupe sits in the top corner away from the corner being moved. */}
-        {held && view && box ? (
-          <Loupe at={held} source={source} view={view} onLeft={held[0] * view.scale + view.tx > box.width / 2} />
-        ) : null}
-      </div>
+      {tab === "crop" ? (
+        <div className="relative min-h-0 flex-1">
+          <ImageStage
+            image={size}
+            view={view}
+            onView={(next, change) => {
+              setView(next);
+              setBox(change.box);
+            }}
+            initialView="fit"
+            fit={{ padding: 36 }}
+            doubleClickFit={false}
+            panKeys={false}
+            clamp={{ minScaleVsFit: 0.6, maxScale: 8 }}
+            label={t("correction.stage")}
+            className="rounded-none border-0 bg-transparent focus-visible:outline-3 focus-visible:-outline-offset-4 focus-visible:outline-stage-ink-muted focus-visible:ring-0"
+          >
+            <ImageLayer preview={{ src: source.previewUrl, width: previewWidth }} alt="" pixelatedAbove={8} />
+            <QuadLayer shape={shape} size={size} quarterTurns={turns} onChange={setShape} onGrab={setGrabbed} valid={valid} />
+          </ImageStage>
+          {/* The loupe sits in the top corner away from the corner being moved. */}
+          {held && view && box ? (
+            <Loupe at={held} source={source} view={view} onLeft={held[0] * view.scale + view.tx > box.width / 2} />
+          ) : null}
+        </div>
+      ) : (
+        <div className="flex min-h-0 flex-1 flex-col wide:flex-row">
+          <TonePreviewCanvas
+            previewUrl={source.previewUrl}
+            sourceSize={size}
+            shape={shape}
+            quarterTurns={turns}
+            curves={curves}
+            onHistograms={onHistograms}
+          />
+          <div className="max-h-[48dvh] shrink-0 overflow-y-auto wide:flex wide:max-h-none wide:items-center">
+            <HistogramCurves curves={curves} onChange={setCurves} baseHistogram={baseHistogram} liveHistogram={liveHistogram} />
+          </div>
+        </div>
+      )}
 
       <p
         aria-live="polite"
@@ -243,9 +323,11 @@ export function CorrectionEditor({ page, onClose }: CorrectionEditorProps) {
       </p>
 
       <footer className="flex flex-wrap items-center justify-center gap-2 px-4 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-        <Button variant="stage" icon={<RotateCw size={18} />} onClick={() => setTurns((current) => (current + 1) % 4)}>
-          {t("correction.rotate")}
-        </Button>
+        {tab === "crop" ? (
+          <Button variant="stage" icon={<RotateCw size={18} />} onClick={() => setTurns((current) => (current + 1) % 4)}>
+            {t("correction.rotate")}
+          </Button>
+        ) : null}
         <Button
           variant="stage"
           icon={<Undo2 size={18} />}
@@ -256,6 +338,7 @@ export function CorrectionEditor({ page, onClose }: CorrectionEditorProps) {
             else {
               setShape(defaultQuad(size));
               setTurns(0);
+              setCurves(emptyCurvesDraft());
             }
           }}
         >
@@ -265,11 +348,7 @@ export function CorrectionEditor({ page, onClose }: CorrectionEditorProps) {
         <Button variant="stage" onClick={() => onClose()}>
           {t("common.cancel")}
         </Button>
-        <Button
-          variant="primary"
-          disabled={!valid || busy}
-          onClick={() => save.mutate(undefined, { onSuccess: (detail) => onClose(detail) })}
-        >
+        <Button variant="primary" disabled={!valid || busy} onClick={handleSave}>
           {t("correction.save")}
         </Button>
       </footer>

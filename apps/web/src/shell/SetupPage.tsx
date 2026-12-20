@@ -1,9 +1,12 @@
 import { ClipboardCopy, Download, Share, SquarePlus } from "lucide-react";
 import { useId, useState, useSyncExternalStore } from "react";
 import type { ReactNode } from "react";
+import { Navigate } from "react-router";
 
+import { useReadOnlyVisitor } from "../api/queries";
 import { t } from "../messages";
 import type { MessageKey } from "../messages";
+import { paths } from "../paths";
 import { ArtistChips } from "../profile/ArtistChips";
 import { Avatar } from "../profile/Avatar";
 import { useProfile } from "../profile/ProfileContext";
@@ -124,6 +127,7 @@ function ShortcutRecipe({ artistName, artistId, actingName, actingId }: Shortcut
           <li key={key}>{t(key)}</li>
         ))}
       </ol>
+      <p className="rounded-control bg-paper-sunk p-3 text-small">{t("setup.shortcut.googleNote")}</p>
       <p className="rounded-control bg-paper-sunk p-3 text-small">{t("setup.shortcut.noQueue")}</p>
     </>
   );
@@ -136,9 +140,12 @@ function ShortcutRecipe({ artistName, artistId, actingName, actingId }: Shortcut
  */
 export function SetupPage() {
   const { acting, profiles, openPicker, deviceArtistId, setDeviceArtist } = useProfile();
+  const readOnlyVisitor = useReadOnlyVisitor();
   const [platform] = useState(() => detectPlatform(navigator));
   const artist = profiles.find((profile) => profile.id === deviceArtistId) ?? acting;
   const shortcut = { artistName: artist.display_name, artistId: artist.id, actingName: acting.display_name, actingId: acting.id };
+
+  if (readOnlyVisitor) return <Navigate to={paths.studio} replace />;
 
   return (
     <div className="mx-auto flex max-w-2xl flex-col gap-4 px-4 pt-4 pb-16 sm:px-6">

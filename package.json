@@ -8,6 +8,7 @@
   ],
   "scripts": {
     "dev": "bun run --cwd apps/web dev",
+    "start": "bun run build && cargo run --release -p drawtrail-server",
     "build": "bun run --cwd apps/web build",
     "typecheck": "bun run --cwd apps/web typecheck",
     "test": "bun run --cwd apps/web test",

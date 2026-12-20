@@ -92,6 +92,7 @@ test("a new work asks the studio not to make a second copy, as the profile that 
   expect(requests[0]?.url).toBe("/api/artworks");
   expect(requests[0]?.fields).toEqual({ artist_id: "artist-1", on_duplicate: "skip" });
   expect(requests[0]?.headers["X-Drawtrail-Profile"]).toBe("parent");
+  expect(requests[0]?.headers["X-Requested-With"]).toBe("XMLHttpRequest");
   requests[0]?.respond(200, { id: "w-old" });
   expect(await sent).toEqual({ status: 200, detail: { id: "w-old" } });
 });

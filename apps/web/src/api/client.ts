@@ -58,7 +58,13 @@ function buildUrl(template: string, path?: Readonly<Record<string, string>>, que
 
 /** Headers every API request carries, including the acting profile. */
 export function apiHeaders(extra?: Record<string, string>): Record<string, string> {
-  return { Accept: "application/json", ...(actingProfileId ? { [PROFILE_HEADER]: actingProfileId } : {}), ...extra };
+  return {
+    Accept: "application/json",
+    // Tells Cloudflare Access to return 401 instead of a 302 login redirect on expired sessions.
+    "X-Requested-With": "XMLHttpRequest",
+    ...(actingProfileId ? { [PROFILE_HEADER]: actingProfileId } : {}),
+    ...extra,
+  };
 }
 
 async function send<T>(url: string, init: RequestInit): Promise<T> {

@@ -178,6 +178,7 @@ write_runner() {
 #!/bin/bash
 # Started by launchd (see the LaunchAgent next to this file). Written by install.sh.
 set -euo pipefail
+umask 077
 here="$(cd "$(dirname "$0")" && pwd)"
 set -a
 # shellcheck disable=SC1091
@@ -186,12 +187,12 @@ set +a
 cd "$here"
 exec "$here/current/bin/drawtrail-server"
 EOF
-  chmod 755 "$PREFIX/run.sh"
+  chmod 700 "$PREFIX/run.sh"
 }
 
-# Writes config.env unless there is one already. Arguments: role, primary URL, library, address.
+# Writes config.env unless there is one already. Arguments: role, primary URL, library, address, allowed hosts.
 write_config() {
-  local role="$1" primary_url="$2" library="$3" addr="$4"
+  local role="$1" primary_url="$2" library="$3" addr="$4" allowed_hosts="${5:-}"
   if [ -f "$CONFIG" ]; then
     say "keeping the existing settings in $CONFIG"
     return 0
@@ -204,17 +205,40 @@ write_config() {
     echo "DRAWTRAIL_ROLE=$(shell_quote "$role")"
     echo "# Where the library lives: the database and every original."
     echo "DRAWTRAIL_LIBRARY=$(shell_quote "$library")"
-    echo "# Loopback by default, with Tailscale Serve in front (docs/DEPLOYMENT.md)."
+    echo "# Loopback by default, with Cloudflare Tunnel in front (docs/DEPLOYMENT.md)."
     echo "DRAWTRAIL_ADDR=$(shell_quote "$addr")"
     echo "# The built web app of the installed version."
     echo "DRAWTRAIL_WEB_DIR=$(shell_quote "$PREFIX/current/web")"
-    echo "# For a replica: the address of the primary, and seconds between pulls."
+    echo "# Extra host names allowed besides localhost, IPs and *.local (comma-separated)."
+    if [ -n "$allowed_hosts" ]; then
+      echo "DRAWTRAIL_ALLOWED_HOSTS=$(shell_quote "$allowed_hosts")"
+    else
+      echo "#DRAWTRAIL_ALLOWED_HOSTS='drawtrail.vitavision.dev'"
+    fi
+    echo "# Optional: comma-separated Cloudflare Access emails allowed to add/edit drawings."
+    echo "# When set, all other visitors are strictly read-only (direct localhost stays writable)."
+    echo "#DRAWTRAIL_WRITER_EMAILS='parent@example.com,artist@example.com'"
+    echo "# Optional: Cloudflare Access service token Client IDs allowed to write (full API)."
+    echo "#DRAWTRAIL_WRITER_SERVICE_TOKENS=''"
+    echo "# Optional: Cloudflare Access service token Client IDs allowed only to upload (e.g. iOS Shortcut)."
+    echo "#DRAWTRAIL_UPLOAD_SERVICE_TOKENS=''"
+    echo "# Optional: Cloudflare Access service token Client IDs allowed only to sync (Mac mini replica)."
+    echo "#DRAWTRAIL_REPLICA_SERVICE_TOKENS=''"
+    echo "# Optional (recommended behind Cloudflare Access): verify Cf-Access-Jwt-Assertion RS256 JWTs."
+    echo "#DRAWTRAIL_CF_ACCESS_TEAM=''"
+    echo "#DRAWTRAIL_CF_ACCESS_AUD=''"
+    echo "# For a replica: the address of the primary, seconds between pulls, and optional"
+    echo "# Cloudflare Access service token headers (keep this file mode 600)."
     if [ "$role" = "replica" ]; then
       echo "DRAWTRAIL_PRIMARY_URL=$(shell_quote "$primary_url")"
       echo "DRAWTRAIL_SYNC_INTERVAL_SECS='300'"
+      echo "#DRAWTRAIL_CF_ACCESS_CLIENT_ID=''"
+      echo "#DRAWTRAIL_CF_ACCESS_CLIENT_SECRET=''"
     else
-      echo "#DRAWTRAIL_PRIMARY_URL='https://<machine>.<tailnet>.ts.net'"
+      echo "#DRAWTRAIL_PRIMARY_URL='https://drawtrail.vitavision.dev'"
       echo "#DRAWTRAIL_SYNC_INTERVAL_SECS='300'"
+      echo "#DRAWTRAIL_CF_ACCESS_CLIENT_ID=''"
+      echo "#DRAWTRAIL_CF_ACCESS_CLIENT_SECRET=''"
     fi
   } >"$CONFIG"
   chmod 600 "$CONFIG"

@@ -15,6 +15,7 @@ pub const USAGE: &str = "usage: drawtrail-server [command]
   restore --from <path> restore an export (directory or ZIP) as the library; it must not exist yet
   verify                check the library: database, every original, orphans
   snapshot --out <file> write a consistent copy of the database to a file
+  backfill-dates        fill capture metadata and unknown artwork dates from EXIF in originals
   openapi               print the OpenAPI document
 
 The library is the directory named by DRAWTRAIL_LIBRARY (default ./library).";
@@ -26,6 +27,7 @@ pub enum Command {
     Restore { from: PathBuf },
     Verify,
     Snapshot { out: PathBuf },
+    BackfillDates,
 }
 
 /// Reads `name <flag> <value>` style arguments. `None` means wrong usage.
@@ -39,6 +41,7 @@ pub fn parse(command: &str, arguments: &[String]) -> Option<Command> {
         "restore" => value_of("--from").map(|from| Command::Restore { from }),
         "snapshot" => value_of("--out").map(|out| Command::Snapshot { out }),
         "verify" if arguments.is_empty() => Some(Command::Verify),
+        "backfill-dates" if arguments.is_empty() => Some(Command::BackfillDates),
         _ => None,
     }
 }
@@ -65,11 +68,21 @@ async fn snapshot(library_dir: &Path, out: &Path) -> Result<(), &'static str> {
         .execute(&pool)
         .await;
     pool.close().await;
-    made.map(|_| ()).map_err(|err| {
+    if let Err(err) = made {
         eprintln!("snapshot: {err}");
         let _ = std::fs::remove_file(out);
-        "database"
-    })
+        return Err("database");
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Err(err) = std::fs::set_permissions(out, std::fs::Permissions::from_mode(0o600)) {
+            eprintln!("snapshot: permissions: {err}");
+            let _ = std::fs::remove_file(out);
+            return Err("io");
+        }
+    }
+    Ok(())
 }
 
 /// Runs a tool against the library in `library_dir`. Returns the document to print and
@@ -121,6 +134,13 @@ pub async fn run(command: Command, library_dir: &Path) -> (Value, bool) {
             Ok(()) => (json!({ "ok": true }), true),
             Err(code) => failure(code),
         },
+        Command::BackfillDates => match crate::exif::backfill_dates(library_dir).await {
+            Ok(report) => (
+                serde_json::to_value(report).expect("a report serialises"),
+                true,
+            ),
+            Err(code) => failure(code),
+        },
     }
 }
 
@@ -147,6 +167,8 @@ mod tests {
             })
         );
         assert_eq!(parse("verify", &[]), Some(Command::Verify));
+        assert_eq!(parse("backfill-dates", &[]), Some(Command::BackfillDates));
+        assert_eq!(parse("backfill-dates", &arguments(&["--dry-run"])), None);
         assert_eq!(parse("export", &[]), None);
         assert_eq!(parse("export", &arguments(&["--from", "x"])), None);
         assert_eq!(parse("verify", &arguments(&["--fix"])), None);

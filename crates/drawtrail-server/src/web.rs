@@ -10,20 +10,26 @@
 
 use std::path::{Path, PathBuf};
 
-use axum::handler::Handler;
 use axum::{
     Router,
     extract::Request,
     http::{
-        HeaderValue, Method, StatusCode,
-        header::{CACHE_CONTROL, LOCATION, X_CONTENT_TYPE_OPTIONS},
+        HeaderName, HeaderValue, Method, StatusCode,
+        header::{
+            CACHE_CONTROL, CONTENT_SECURITY_POLICY, LOCATION, REFERRER_POLICY,
+            X_CONTENT_TYPE_OPTIONS, X_FRAME_OPTIONS,
+        },
     },
+    middleware::{self, Next},
     response::{IntoResponse, Response},
 };
 use futures_util::StreamExt;
 use tower::ServiceExt;
 
-use crate::{api::app, error::ApiError, hosts::refuse_unknown_hosts, state::AppState};
+use crate::{
+    access::require_cf_access_jwt, api::app, error::ApiError, hosts::refuse_unknown_hosts,
+    state::AppState,
+};
 use tower_http::services::{ServeDir, ServeFile};
 
 /// Vite puts files with a content hash in their name here; they never change.
@@ -40,18 +46,51 @@ const SHARE_FAILED_LOCATION: &str = "/?shared=failed";
 
 const IMMUTABLE: HeaderValue = HeaderValue::from_static("public, max-age=31536000, immutable");
 const REVALIDATE: HeaderValue = HeaderValue::from_static("no-cache");
+const PERMISSIONS_POLICY: HeaderName = HeaderName::from_static("permissions-policy");
+const PERMISSIONS_POLICY_VALUE: HeaderValue = HeaderValue::from_static(
+    "geolocation=(), payment=(), usb=(), camera=(self), microphone=(self)",
+);
+const WEB_CSP: HeaderValue = HeaderValue::from_static(
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
+     img-src 'self' blob: data:; media-src 'self' blob:; font-src 'self'; \
+     connect-src 'self'; worker-src 'self'; manifest-src 'self'; \
+     object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+);
+
+/// Adds baseline security headers to every web response, including 401/403 refusals.
+async fn add_web_security_headers(request: Request, next: Next) -> Response {
+    let mut response = next.run(request).await;
+    let headers = response.headers_mut();
+    headers
+        .entry(X_CONTENT_TYPE_OPTIONS)
+        .or_insert(HeaderValue::from_static("nosniff"));
+    headers.insert(X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    headers.insert(REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
+    headers.insert(PERMISSIONS_POLICY, PERMISSIONS_POLICY_VALUE);
+    headers.insert(CONTENT_SECURITY_POLICY, WEB_CSP);
+    response
+}
 
 /// The API router with the web app in `web_dir` next to it. Unknown `/api` paths keep their
 /// JSON 404. The app's files are refused, like the API, to a host the server does not answer
-/// to.
+/// to, and require a valid Cloudflare Access JWT when configured.
 pub fn with_web_app(state: AppState, web_dir: &Path) -> Router {
     let web_dir = web_dir.to_path_buf();
     let files = move |request: Request| serve(web_dir.clone(), request);
     let allowed_hosts = state.allowed_hosts.clone();
-    app(state).fallback(files.layer(axum::middleware::from_fn_with_state(
-        allowed_hosts,
-        refuse_unknown_hosts,
-    )))
+    let jwt_state = state.clone();
+    let web = Router::new()
+        .fallback(files)
+        .layer(middleware::from_fn_with_state(
+            jwt_state,
+            require_cf_access_jwt,
+        ))
+        .layer(middleware::from_fn_with_state(
+            allowed_hosts,
+            refuse_unknown_hosts,
+        ))
+        .layer(middleware::from_fn(add_web_security_headers));
+    app(state).fallback_service(web)
 }
 
 async fn serve(web_dir: PathBuf, request: Request) -> Response {

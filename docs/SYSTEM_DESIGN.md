@@ -72,10 +72,10 @@ Failure handling:
 
 - **Capture** uses the browser's file input with the camera hint. It gives the full-resolution photo and works without a secure context. The installed app's "Photograph" shortcut opens on one button for it (a page cannot open the camera without a tap), and the screen is kept on during a capture session where the browser can (ADR 0013).
 - Each photo goes into the device's outbox at once and the review screen follows it there: "Saving…", "Saved", or "Kept on this device" while the studio does not answer. The first photo makes the work; further pages wait for it and join it. The artist is this device's artist unless changed for that capture.
-- **Correction editor** runs in the browser on the preview: four draggable corners plus quarter-turn rotation, built on the `@vitavision/stage2d` stage.
-- **The warp runs on the server** from the original, using the stored recipe. The browser never produces the pixels that get kept.
+- **Correction editor** runs in the browser on the preview as a unified two-tab editor: **Straighten & crop** (four draggable corners plus quarter-turn rotation, built on `@vitavision/stage2d`) and **Tone & curves** (live 256-bin histogram and monotone cubic RGB/R/G/B tone curves with Auto levels and Before/After compare).
+- **The warp and tone curves run on the server** from the original, using the stored recipe (identical Fritsch-Carlson monotone cubic spline LUTs in browser preview and Rust derivative generation). The browser never produces the pixels that get kept.
 - Automatic corner detection is a suggestion that pre-places the corners (M1, after the manual editor works).
-- Glare and colour cast are not corrected automatically. The capture screen gives two hints (flat, even light); that is all for M1.
+- Glare and colour cast are not corrected automatically. Writers can adjust tone and colour cast manually with the curves tool; the capture screen gives two hints (flat, even light).
 
 ## API
 
@@ -109,11 +109,11 @@ Known gaps after M0-8, to be closed by later tickets:
 
 ## Access and security
 
-- The server listens on loopback. Tailscale Serve on the same machine gives the family's devices one private HTTPS address for it (ADR 0007). Listening on the home network directly is a setting, with costs: see [DEPLOYMENT](DEPLOYMENT.md).
-- Any device that can reach the server can use it: the network is the trust boundary.
-- Every request must name a host the server answers to (`localhost`, an IP address, `*.ts.net`, `*.local`, or `DRAWTRAIL_ALLOWED_HOSTS`), and a write that carries `Origin` must come from the host it is sent to. Together they keep web pages of other sites out, DNS rebinding included (ADR 0007). They are not authentication.
+- The server listens on loopback. A remotely managed Cloudflare Tunnel (`cloudflared`) on the same machine serves `https://drawtrail.vitavision.dev`, gated by a Cloudflare Access email allowlist ([ADR 0015](adr/0015-cloudflare-tunnel-and-access.md)). Listening on the home network directly is a setting, with costs: see [DEPLOYMENT](DEPLOYMENT.md).
+- Cloudflare Access is the remote authentication boundary (One-Time PIN for browsers, optional Service Auth token for the replica and iOS Shortcut). On loopback (`127.0.0.1:4780`) any local process can reach the server.
+- Every request must name a host the server answers to (`localhost`, an IP address, `*.local`, or `DRAWTRAIL_ALLOWED_HOSTS`), and a write that carries `Origin` must come from the host it is sent to. Together they keep web pages of other sites out, DNS rebinding included (ADR 0007, ADR 0015).
 - A profile picker chooses who is acting. Adult profiles may set a PIN, which guards destructive actions: emptying the trash, restore, changing settings.
-- Audio recording, installing the app on a phone, its service worker and keeping the screen on need HTTPS: Tailscale Serve (ADR 0007).
+- Audio recording, installing the app on a phone, its service worker and keeping the screen on need HTTPS: Cloudflare Tunnel (ADR 0015).
 - No telemetry. Logs contain IDs and sizes, never names, titles, stories or file contents. The server writes one line per API request: method, route pattern, status, milliseconds and request size, never the query string; health checks and pictures are left out.
 - Uploaded file names are stored as metadata and never used as paths.
 
@@ -143,4 +143,4 @@ Known gaps after M0-8, to be closed by later tickets:
 - Development: run by hand in a terminal.
 - The family's machines: a per-user `launchd` service installed by `scripts/install.sh`, versions side by side with a `current` link, the library outside the user's Documents. `scripts/update.sh` snapshots the database, installs, restarts, checks health and goes back if the check fails. Step by step: [DEPLOYMENT](DEPLOYMENT.md).
 - The service starts at login, not at boot; the MacBook's user logs in after a restart.
-- No Docker, no reverse proxy other than Tailscale Serve.
+- No Docker, no reverse proxy other than Cloudflare Tunnel (`cloudflared`).

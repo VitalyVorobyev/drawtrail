@@ -58,7 +58,7 @@ test("the colours outside tokens.css repeat the paper token", () => {
 });
 
 test("the page links what a phone needs to install it", () => {
-  expect(indexHtml).toContain('<link rel="manifest" href="/manifest.webmanifest" />');
+  expect(indexHtml).toContain('<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials" />');
   expect(indexHtml).toContain('<link rel="apple-touch-icon" href="/apple-touch-icon.png" />');
   expect(indexHtml).toContain("viewport-fit=cover");
   expect(indexHtml).toContain('<meta name="apple-mobile-web-app-capable" content="yes" />');
@@ -71,7 +71,7 @@ test("the share target is the request the service worker takes", () => {
   expect(share.action).toBe(SHARE_TARGET_PATH);
   expect(share.params.files.map((entry) => entry.name)).toEqual([SHARE_FIELD]);
   expect(share.params.files[0]?.accept).toContain("image/*");
-  const origin = "https://mini.example.ts.net";
+  const origin = "https://drawtrail.example.dev";
   expect(routeRequest({ method: share.method, mode: "navigate", url: new URL(share.action, origin) }, origin, new Set())).toBe("share");
 });
 

@@ -10,10 +10,10 @@ const DRAWABLE = new Set(["image/jpeg", "image/png", "image/gif", "image/webp", 
  * picture: a corrected page stays on its 2000 px preview, because the original is the photo
  * before straightening and the server makes no larger corrected rendition.
  */
-export function pageImage(page: Page): ViewerImage | null {
+export function pageImage(page: Page, { allowOriginal = true }: { allowOriginal?: boolean } = {}): ViewerImage | null {
   if (!page.width || !page.height || !page.preview_url) return null;
   const file = page.assets.find((candidate) => candidate.role === "original" || candidate.role === "render");
-  const sameAsOriginal = page.correction === null && file !== undefined && DRAWABLE.has(file.mime_type);
+  const sameAsOriginal = allowOriginal && page.correction === null && file !== undefined && DRAWABLE.has(file.mime_type);
   return { width: page.width, height: page.height, previewUrl: page.preview_url, originalUrl: sameAsOriginal ? file.original_url : null };
 }
 

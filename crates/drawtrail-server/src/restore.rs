@@ -476,6 +476,33 @@ async fn fill_database(
         let columns = db::table_columns(&mut tx, table).await?;
         let mut written = 0;
         for (index, row) in rows.iter().enumerate() {
+            if table == "profile"
+                && db::SECRET_PROFILE_COLUMNS
+                    .iter()
+                    .any(|column| row.contains_key(*column))
+            {
+                report.problem(Problem::in_row(
+                    "invalid_row",
+                    table,
+                    Some(index as u64),
+                    row_id(row),
+                ));
+                continue;
+            }
+            if table == "media_asset"
+                && !row
+                    .get("mime_type")
+                    .and_then(Value::as_str)
+                    .is_some_and(crate::media::is_allowed_mime)
+            {
+                report.problem(Problem::in_row(
+                    "invalid_row",
+                    table,
+                    Some(index as u64),
+                    row_id(row),
+                ));
+                continue;
+            }
             let code = match dump::insert(&mut tx, table, &columns, row).await {
                 Ok(()) => {
                     written += 1;

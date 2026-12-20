@@ -125,7 +125,7 @@ describe("a device that has been set up once", () => {
 describe("a device that has never reached the studio", () => {
   test("says it cannot reach the studio, and on a desktop offers the copy on this Mac", async () => {
     // Opened at the studio's address (not this machine's loopback, where the copy itself is).
-    happyDom().setURL("https://mini.example.ts.net/");
+    happyDom().setURL("https://drawtrail.example.dev/");
     studioAsleep();
     renderApp();
     expect(await screen.findByRole("heading", { name: t("profile.loadFailed") }, { timeout: 4000 })).toBeTruthy();

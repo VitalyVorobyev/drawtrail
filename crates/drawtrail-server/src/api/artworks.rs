@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use axum::{
-    Json,
+    Extension, Json,
     extract::{Path, Query, State, rejection::QueryRejection},
 };
 use serde::{Deserialize, Serialize};
@@ -16,6 +16,7 @@ use super::{
     tags::{self, ArtworkTag, TagColor},
 };
 use crate::{
+    access::CallerKind,
     correction::Correction,
     dates::{DatePrecision, PartialDate},
     derivatives::RECIPE_VERSION,
@@ -991,10 +992,16 @@ pub(crate) async fn load_artwork(
 pub async fn get_artwork(
     State(state): State<AppState>,
     ActingProfile(acting_profile): ActingProfile,
+    caller: Option<Extension<CallerKind>>,
     Path(id): Path<String>,
 ) -> Result<Json<ArtworkDetail>, ApiError> {
-    // Works in the trash can still be looked at, so that they can be recognised and restored.
-    let (id, _trashed) = existing_artwork(&state.db, &id).await?;
+    let caller = caller.map_or(CallerKind::Writer, |Extension(kind)| kind);
+    // Works in the trash remain visible to writers (for recognition and restore), not to
+    // read-only visitors.
+    let (id, trashed) = existing_artwork(&state.db, &id).await?;
+    if trashed && !caller.can_see_trashed() {
+        return Err(ApiError::not_found());
+    }
     load_artwork(&state, &id, &acting_profile).await.map(Json)
 }
 

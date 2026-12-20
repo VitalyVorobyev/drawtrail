@@ -737,3 +737,25 @@ describe("two tabs", () => {
     ]);
   });
 });
+
+describe("Cloudflare Tunnel and Access errors", () => {
+  test("a 530 tunnel error or a 401 expired session keeps pictures queued instead of failing them", async () => {
+    for (const status of [530, 401]) {
+      let answers = 0;
+      const queue = engine({
+        send: () => {
+          answers += 1;
+          if (answers <= 6) return Promise.reject(new ApiError(status, status === 401 ? "auth_required" : "unknown"));
+          return Promise.resolve({ status: 201, detail: made("w-ok") });
+        },
+        retryDelayMs: () => 0,
+      });
+      await settle();
+      queue.enqueue([file(`a-${status}.png`)], newWork(), { source: "capture", actingId: null });
+      await settle();
+      await settle();
+      expect(answers, `status ${status}`).toBe(7);
+      expect(statuses(queue), `status ${status}`).toEqual([`a-${status}.png:done`]);
+    }
+  });
+});

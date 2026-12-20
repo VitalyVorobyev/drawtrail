@@ -1,8 +1,10 @@
-//! Correction recipe: straightening and cropping stored as data on the page (DOMAIN_MODEL).
+//! Correction recipe: straightening, cropping and non-destructive tone curves stored as data on
+//! the page (DOMAIN_MODEL).
 //!
-//! Four corners of the sheet in original pixel coordinates (after EXIF orientation) and a
-//! rotation in quarter turns. The corrected picture is a derivative, warped on the server from
-//! the original whenever needed; imported bytes are only ever read.
+//! Four corners of the sheet in original pixel coordinates (after EXIF orientation), a rotation
+//! in quarter turns, and optional monotone cubic tone curves (Master RGB + per-channel R/G/B).
+//! The corrected picture is a derivative, computed on the server from the original whenever
+//! needed; imported bytes are only ever read.
 
 use image::{Rgb, RgbImage, imageops};
 use serde::{Deserialize, Serialize};
@@ -23,6 +25,208 @@ const MIN_CORNER_SINE: f64 = 0.02;
 /// Shortest accepted side, in original pixels.
 const MIN_SIDE: f64 = 2.0;
 
+/// Bounds on control points in a single tone curve.
+const MIN_CURVE_POINTS: usize = 2;
+const MAX_CURVE_POINTS: usize = 16;
+const MIN_CURVE_DX: f64 = 1e-4;
+const IDENTITY_EPS: f64 = 1e-6;
+
+/// Optional tone curves for Master RGB and individual R/G/B channels.
+///
+/// Control points are `[x, y]` pairs in `[0.0, 1.0]` with strictly increasing `x`.
+/// Applied in order: per-channel (R/G/B) first, then Master RGB.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct ToneCurves {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rgb: Option<Vec<[f64; 2]>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub red: Option<Vec<[f64; 2]>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub green: Option<Vec<[f64; 2]>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blue: Option<Vec<[f64; 2]>>,
+}
+
+impl ToneCurves {
+    /// Validates and canonicalizes curves, dropping channels equal to the identity ramp.
+    /// Returns `Ok(None)` when no channel differs from identity.
+    pub fn normalize(self) -> Result<Option<Self>, InvalidCorrection> {
+        let rgb = normalize_channel(self.rgb)?;
+        let red = normalize_channel(self.red)?;
+        let green = normalize_channel(self.green)?;
+        let blue = normalize_channel(self.blue)?;
+        if rgb.is_none() && red.is_none() && green.is_none() && blue.is_none() {
+            Ok(None)
+        } else {
+            Ok(Some(Self {
+                rgb,
+                red,
+                green,
+                blue,
+            }))
+        }
+    }
+
+    /// Applies the tone curves to an RGB image in place: per-channel first, then Master RGB.
+    pub fn apply_in_place(&self, image: &mut RgbImage) {
+        let rgb_lut = self.rgb.as_deref().map_or_else(identity_lut, curve_lut);
+        let red_lut = compose_lut(
+            &self.red.as_deref().map_or_else(identity_lut, curve_lut),
+            &rgb_lut,
+        );
+        let green_lut = compose_lut(
+            &self.green.as_deref().map_or_else(identity_lut, curve_lut),
+            &rgb_lut,
+        );
+        let blue_lut = compose_lut(
+            &self.blue.as_deref().map_or_else(identity_lut, curve_lut),
+            &rgb_lut,
+        );
+        for pixel in image.pixels_mut() {
+            pixel[0] = red_lut[usize::from(pixel[0])];
+            pixel[1] = green_lut[usize::from(pixel[1])];
+            pixel[2] = blue_lut[usize::from(pixel[2])];
+        }
+    }
+}
+
+fn is_identity_curve(points: &[[f64; 2]]) -> bool {
+    points.len() == 2
+        && points[0][0].abs() <= IDENTITY_EPS
+        && points[0][1].abs() <= IDENTITY_EPS
+        && (points[1][0] - 1.0).abs() <= IDENTITY_EPS
+        && (points[1][1] - 1.0).abs() <= IDENTITY_EPS
+}
+
+fn normalize_channel(
+    channel: Option<Vec<[f64; 2]>>,
+) -> Result<Option<Vec<[f64; 2]>>, InvalidCorrection> {
+    let Some(points) = channel else {
+        return Ok(None);
+    };
+    if points.len() < MIN_CURVE_POINTS || points.len() > MAX_CURVE_POINTS {
+        return Err(InvalidCorrection::Curves);
+    }
+    for [x, y] in &points {
+        if !x.is_finite() || !y.is_finite() || !(0.0..=1.0).contains(x) || !(0.0..=1.0).contains(y)
+        {
+            return Err(InvalidCorrection::Curves);
+        }
+    }
+    for pair in points.windows(2) {
+        if pair[1][0] - pair[0][0] < MIN_CURVE_DX {
+            return Err(InvalidCorrection::Curves);
+        }
+    }
+    if is_identity_curve(&points) {
+        Ok(None)
+    } else {
+        Ok(Some(points))
+    }
+}
+
+fn identity_lut() -> [u8; 256] {
+    let mut lut = [0u8; 256];
+    for (index, slot) in lut.iter_mut().enumerate() {
+        *slot = index as u8;
+    }
+    lut
+}
+
+fn compose_lut(first: &[u8; 256], second: &[u8; 256]) -> [u8; 256] {
+    let mut out = [0u8; 256];
+    for (index, slot) in out.iter_mut().enumerate() {
+        *slot = second[usize::from(first[index])];
+    }
+    out
+}
+
+/// Evaluates a Fritsch-Carlson monotone cubic Hermite spline across 0..=255.
+///
+/// Mirrors `buildCurveLut` in `apps/web/src/correction/toneCurve.ts` exactly so browser
+/// live previews and server-rendered derivatives agree byte-for-byte.
+pub fn curve_lut(points: &[[f64; 2]]) -> [u8; 256] {
+    let n = points.len();
+    if n < 2 {
+        return identity_lut();
+    }
+    let mut tangents = vec![0.0; n];
+    if n > 2 {
+        let mut secants = Vec::with_capacity(n - 1);
+        for i in 0..(n - 1) {
+            let dx = points[i + 1][0] - points[i][0];
+            let dy = points[i + 1][1] - points[i][1];
+            secants.push(dy / dx);
+        }
+        tangents[0] = secants[0];
+        tangents[n - 1] = secants[n - 2];
+        for i in 1..(n - 1) {
+            if secants[i - 1] * secants[i] <= 0.0 {
+                tangents[i] = 0.0;
+            } else {
+                tangents[i] = 0.5 * (secants[i - 1] + secants[i]);
+            }
+        }
+        for (i, &d) in secants.iter().enumerate() {
+            if d == 0.0 {
+                tangents[i] = 0.0;
+                tangents[i + 1] = 0.0;
+            } else {
+                let a = tangents[i] / d;
+                let b = tangents[i + 1] / d;
+                let h = a.hypot(b);
+                if h > 3.0 {
+                    let scale = 3.0 / h;
+                    tangents[i] = scale * a * d;
+                    tangents[i + 1] = scale * b * d;
+                }
+            }
+        }
+    }
+
+    let mut lut = [0u8; 256];
+    for (v, slot) in lut.iter_mut().enumerate() {
+        let x = f64::from(v as u8) / 255.0;
+        let y = evaluate_curve(points, &tangents, x);
+        *slot = (y * 255.0).round().clamp(0.0, 255.0) as u8;
+    }
+    lut
+}
+
+fn evaluate_curve(points: &[[f64; 2]], tangents: &[f64], x: f64) -> f64 {
+    let n = points.len();
+    if x <= points[0][0] {
+        return points[0][1].clamp(0.0, 1.0);
+    }
+    if x >= points[n - 1][0] {
+        return points[n - 1][1].clamp(0.0, 1.0);
+    }
+    if n == 2 {
+        let t = (x - points[0][0]) / (points[1][0] - points[0][0]);
+        return (points[0][1] + t * (points[1][1] - points[0][1])).clamp(0.0, 1.0);
+    }
+    let mut seg = 0;
+    for i in 0..(n - 1) {
+        if x >= points[i][0] && x <= points[i + 1][0] {
+            seg = i;
+            break;
+        }
+    }
+    let dx = points[seg + 1][0] - points[seg][0];
+    let t = (x - points[seg][0]) / dx;
+    let t2 = t * t;
+    let t3 = t2 * t;
+    let h00 = 2.0 * t3 - 3.0 * t2 + 1.0;
+    let h10 = t3 - 2.0 * t2 + t;
+    let h01 = -2.0 * t3 + 3.0 * t2;
+    let h11 = t3 - t2;
+    (h00 * points[seg][1]
+        + h10 * dx * tangents[seg]
+        + h01 * points[seg + 1][1]
+        + h11 * dx * tangents[seg + 1])
+        .clamp(0.0, 1.0)
+}
+
 /// A stored correction recipe.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct Correction {
@@ -31,6 +235,9 @@ pub struct Correction {
     pub corners: [[f64; 2]; 4],
     /// Clockwise quarter turns applied after straightening: 0 to 3.
     pub quarter_turns: u8,
+    /// Optional non-destructive tone curves (Master RGB + R/G/B channels).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub curves: Option<ToneCurves>,
     /// Recipe version, set by the server.
     pub version: u32,
 }
@@ -39,6 +246,7 @@ pub struct Correction {
 pub enum InvalidCorrection {
     Corners,
     QuarterTurns,
+    Curves,
 }
 
 impl Correction {
@@ -47,6 +255,16 @@ impl Correction {
     pub fn new(
         corners: [[f64; 2]; 4],
         quarter_turns: u8,
+        (width, height): (u32, u32),
+    ) -> Result<Self, InvalidCorrection> {
+        Self::new_with_curves(corners, quarter_turns, None, (width, height))
+    }
+
+    /// Validates a recipe including optional tone curves.
+    pub fn new_with_curves(
+        corners: [[f64; 2]; 4],
+        quarter_turns: u8,
+        curves: Option<ToneCurves>,
         (width, height): (u32, u32),
     ) -> Result<Self, InvalidCorrection> {
         if quarter_turns > 3 {
@@ -72,9 +290,14 @@ impl Correction {
                 return Err(InvalidCorrection::Corners);
             }
         }
+        let curves = match curves {
+            Some(curves) => curves.normalize()?,
+            None => None,
+        };
         Ok(Self {
             corners,
             quarter_turns,
+            curves,
             version: CORRECTION_VERSION,
         })
     }
@@ -121,24 +344,43 @@ impl Correction {
         }
     }
 
+    /// True when the corners match the full image frame (no crop or perspective warp).
+    fn is_full_frame(&self, source: &RgbImage) -> bool {
+        let w = f64::from(source.width());
+        let h = f64::from(source.height());
+        let full = [[0.0, 0.0], [w, 0.0], [w, h], [0.0, h]];
+        self.corners.iter().zip(full.iter()).all(|(a, b)| {
+            (a[0] - b[0]).abs() <= IDENTITY_EPS && (a[1] - b[1]).abs() <= IDENTITY_EPS
+        })
+    }
+
     /// Produces the corrected picture from the oriented original: a perspective warp of the
-    /// outlined sheet onto a rectangle, then the quarter turns.
+    /// outlined sheet onto a rectangle (skipped for full-frame curves-only recipes), the
+    /// quarter turns, and optional tone curves.
     pub fn apply(&self, source: &RgbImage) -> RgbImage {
-        let (width, height) = self.straightened_size();
-        let map = Projection::unit_square_to(&self.corners);
-        let straightened = RgbImage::from_fn(width, height, |u, v| {
-            // Pixel centres: output pixel (u, v) covers [u, u + 1) x [v, v + 1).
-            let s = (f64::from(u) + 0.5) / f64::from(width);
-            let t = (f64::from(v) + 0.5) / f64::from(height);
-            let (x, y) = map.at(s, t);
-            sample(source, x - 0.5, y - 0.5)
-        });
-        match self.quarter_turns {
-            1 => imageops::rotate90(&straightened),
-            2 => imageops::rotate180(&straightened),
-            3 => imageops::rotate270(&straightened),
-            _ => straightened,
+        let mut output = if self.quarter_turns == 0 && self.is_full_frame(source) {
+            source.clone()
+        } else {
+            let (width, height) = self.straightened_size();
+            let map = Projection::unit_square_to(&self.corners);
+            let straightened = RgbImage::from_fn(width, height, |u, v| {
+                // Pixel centres: output pixel (u, v) covers [u, u + 1) x [v, v + 1).
+                let s = (f64::from(u) + 0.5) / f64::from(width);
+                let t = (f64::from(v) + 0.5) / f64::from(height);
+                let (x, y) = map.at(s, t);
+                sample(source, x - 0.5, y - 0.5)
+            });
+            match self.quarter_turns {
+                1 => imageops::rotate90(&straightened),
+                2 => imageops::rotate180(&straightened),
+                3 => imageops::rotate270(&straightened),
+                _ => straightened,
+            }
+        };
+        if let Some(curves) = &self.curves {
+            curves.apply_in_place(&mut output);
         }
+        output
     }
 }
 
@@ -341,5 +583,102 @@ mod tests {
         let stored = Correction::from_json(&first.to_json()).unwrap();
         assert_eq!(stored, first);
         assert_eq!(stored.key(), first.key());
+    }
+
+    #[test]
+    fn legacy_json_without_curves_keeps_exact_compatibility() {
+        let legacy = r#"{"corners":[[0.0,0.0],[40.0,0.0],[40.0,20.0],[0.0,20.0]],"quarter_turns":0,"version":1}"#;
+        let parsed = Correction::from_json(legacy).unwrap();
+        assert_eq!(parsed.curves, None);
+        assert_eq!(parsed.to_json(), legacy);
+    }
+
+    #[test]
+    fn identity_curves_collapse_to_none_and_invalid_curves_are_rejected() {
+        let identity = ToneCurves {
+            rgb: Some(vec![[0.0, 0.0], [1.0, 1.0]]),
+            ..ToneCurves::default()
+        };
+        let recipe = Correction::new_with_curves(FULL, 0, Some(identity), (40, 20)).unwrap();
+        assert_eq!(recipe.curves, None);
+
+        let bad_curves = [
+            vec![[0.0, 0.0]],
+            vec![[0.5, 0.5], [0.5, 0.8]],
+            vec![[0.6, 0.6], [0.4, 0.4]],
+            vec![[-0.1, 0.0], [1.0, 1.0]],
+            vec![[0.0, 0.0], [1.0, 1.1]],
+            vec![[f64::NAN, 0.0], [1.0, 1.0]],
+            (0..17).map(|i| [f64::from(i) / 16.0, 0.5]).collect(),
+        ];
+        for points in bad_curves {
+            let curves = ToneCurves {
+                rgb: Some(points),
+                ..ToneCurves::default()
+            };
+            assert_eq!(
+                Correction::new_with_curves(FULL, 0, Some(curves), (40, 20)),
+                Err(InvalidCorrection::Curves)
+            );
+        }
+    }
+
+    #[test]
+    fn curve_lut_levels_clamping_and_monotonic_s_curve() {
+        // Levels clamp below 0.2 to 0 and above 0.8 to 255.
+        let levels = curve_lut(&[[0.2, 0.0], [0.8, 1.0]]);
+        assert_eq!(levels[0], 0);
+        assert_eq!(levels[51], 0);
+        assert_eq!(levels[128], 128);
+        assert_eq!(levels[204], 255);
+        assert_eq!(levels[255], 255);
+
+        // S-curve golden vector (must match apps/web/src/correction/toneCurve.test.ts exactly).
+        let s_curve = [
+            [0.0, 0.0],
+            [0.25, 0.15],
+            [0.5, 0.5],
+            [0.75, 0.85],
+            [1.0, 1.0],
+        ];
+        let lut = curve_lut(&s_curve);
+        for pair in lut.windows(2) {
+            assert!(pair[0] <= pair[1], "S-curve must remain monotone: {pair:?}");
+        }
+        assert_eq!(lut[0], 0);
+        assert_eq!(lut[64], 39);
+        assert_eq!(lut[128], 128);
+        assert_eq!(lut[191], 216);
+        assert_eq!(lut[255], 255);
+        // Golden vector matched byte-for-byte by apps/web/src/correction/toneCurve.test.ts.
+        assert_eq!(
+            [
+                lut[0], lut[32], lut[64], lut[96], lut[128], lut[160], lut[191], lut[224], lut[255]
+            ],
+            [0, 16, 39, 80, 128, 176, 216, 239, 255]
+        );
+    }
+
+    #[test]
+    fn curves_apply_per_channel_then_master_rgb_and_change_key() {
+        let mut image = RgbImage::from_pixel(2, 2, Rgb([100, 100, 100]));
+        let curves = ToneCurves {
+            // Double red channel then halve via master RGB: 100 -> ~200 -> ~100
+            // Green untouched by channel curve, halved by master: 100 -> ~50
+            rgb: Some(vec![[0.0, 0.0], [1.0, 0.5]]),
+            red: Some(vec![[0.0, 0.0], [0.5, 1.0]]),
+            green: None,
+            blue: Some(vec![[0.0, 0.2], [1.0, 0.2]]),
+        };
+        curves.apply_in_place(&mut image);
+        let px = image.get_pixel(0, 0).0;
+        assert!((px[0] as i32 - 100).abs() <= 2, "red: {px:?}");
+        assert!((px[1] as i32 - 50).abs() <= 1, "green: {px:?}");
+        assert!((px[2] as i32 - 26).abs() <= 1, "blue: {px:?}");
+
+        let plain = Correction::new(FULL, 0, (40, 20)).unwrap();
+        let graded = Correction::new_with_curves(FULL, 0, Some(curves), (40, 20)).unwrap();
+        assert_ne!(plain.key(), graded.key());
+        assert_eq!(Correction::from_json(&graded.to_json()).unwrap(), graded);
     }
 }

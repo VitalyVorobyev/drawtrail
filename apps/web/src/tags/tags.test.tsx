@@ -227,7 +227,10 @@ describe("the filter bar", () => {
 
     const wall = await screen.findByRole("list", { name: t("wall.label") });
     await waitFor(() => expect(within(wall).getAllByRole("link")).toHaveLength(2));
-    await user.selectOptions(screen.getByLabelText(t("filters.tag.more")), "sea");
+    await user.click(screen.getByRole("button", { name: t("filters.activeCount", { count: 1 }) }));
+    const sheet = await screen.findByRole("dialog", { name: t("filters.sheet.title") });
+    await user.click(within(sheet).getByRole("button", { name: t("filters.tag.option", { tag: "sea", count: 1 }) }));
+    await user.click(within(sheet).getByRole("button", { name: t("filters.sheet.done") }));
     await waitFor(() => expect(within(screen.getByRole("list", { name: t("wall.label") })).getAllByRole("link")).toHaveLength(1));
     const asked = fetchMock.mock.calls.map(([input]) => urlOf(input)).filter((url) => url.startsWith("/api/artworks?"));
     expect(asked.at(-1)).toContain("tag=dragon&tag=sea");
@@ -242,11 +245,40 @@ describe("the filter bar", () => {
     );
 
     // "Without tags" replaces the tag filters.
-    await user.click(screen.getByRole("button", { name: t("filters.untagged") }));
+    await user.click(screen.getByRole("button", { name: t("filters.activeCount", { count: 1 }) }));
+    const sheet2 = await screen.findByRole("dialog", { name: t("filters.sheet.title") });
+    await user.click(within(sheet2).getByRole("button", { name: t("filters.untagged") }));
+    await user.click(within(sheet2).getByRole("button", { name: t("filters.sheet.done") }));
     await waitFor(() => expect(screen.queryByRole("list", { name: t("filters.tags.current") })).toBeNull());
     await waitFor(() => expect(screen.getAllByRole("link", { name: /^(Cy|Di),/ })).toHaveLength(2));
     expect(screen.queryByRole("link", { name: tile("Ada") })).toBeNull();
     expect(fetchMock.mock.calls.map(([input]) => urlOf(input)).at(-1)).toContain("untagged=true");
+    // Removing the untagged chip clears it in one tap.
+    await user.click(screen.getByRole("button", { name: t("filters.untagged.clear") }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: t("filters.untagged.clear") })).toBeNull());
+  });
+
+  test("bar has no horizontal scroll and supports one-tap sort toggle and artist chip clearing", async () => {
+    stubServer(server);
+    renderApp();
+    const user = userEvent.setup();
+
+    const group = await screen.findByRole("group", { name: t("filters.label") });
+    expect(group.querySelector(".overflow-x-auto")).toBeNull();
+
+    // One-tap sort toggle switches between imported and created.
+    const sortBtn = screen.getByRole("button", { name: t("filters.sort.toggle", { current: t("filters.sort.imported") }) });
+    await user.click(sortBtn);
+    expect(screen.getByRole("button", { name: t("filters.sort.toggle", { current: t("filters.sort.created") }) })).toBeTruthy();
+
+    // Pick an artist in the sheet and clear from the chip underneath.
+    await user.click(screen.getByRole("button", { name: t("filters.open") }));
+    const sheet = await screen.findByRole("dialog", { name: t("filters.sheet.title") });
+    await user.click(within(sheet).getByRole("button", { name: parent.display_name }));
+    await user.click(within(sheet).getByRole("button", { name: t("filters.sheet.done") }));
+    expect(screen.getByRole("button", { name: t("filters.activeCount", { count: 1 }) })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: t("filters.artist.clear", { name: parent.display_name }) }));
+    await waitFor(() => expect(screen.getByRole("button", { name: t("filters.open") })).toBeTruthy());
   });
 
   test("group by tag: a section per tag with its heading, a drawing under each of its tags, the untagged last", async () => {
@@ -370,7 +402,7 @@ describe("on a read-only copy", () => {
     stubServer(server);
     renderApp();
     expect(await screen.findByRole("button", { name: t("filters.group") })).toBeTruthy();
-    expect(screen.getByRole("button", { name: t("filters.untagged") })).toBeTruthy();
+    expect(screen.getByRole("button", { name: t("filters.open") })).toBeTruthy();
     await waitFor(() => expect(screen.queryByRole("button", { name: t("select.start") })).toBeNull());
   });
 

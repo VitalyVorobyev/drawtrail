@@ -148,6 +148,8 @@ export const replicaLibrary: Library = {
   id: "library-1",
   name: "DrawTrail",
   role: "replica",
+  can_write: false,
+  google_photos_enabled: false,
   replica: {
     primary_url: "http://mini.test",
     interval_secs: 300,
@@ -160,6 +162,15 @@ export const replicaLibrary: Library = {
     originals_present: 3,
     originals_expected: 3,
   },
+};
+
+export const readOnlyLibrary: Library = {
+  id: "library-1",
+  name: "DrawTrail",
+  role: "primary",
+  can_write: false,
+  google_photos_enabled: false,
+  replica: null,
 };
 
 function json(status: number, body: unknown): Response {
@@ -199,7 +210,19 @@ export function stubServer(server: FakeServer) {
     const method = init?.method ?? "GET";
 
     if (url.pathname === "/api/library" && method === "GET") {
-      return Promise.resolve(json(200, server.library ?? { id: "library-1", name: "DrawTrail", role: "primary", replica: null }));
+      return Promise.resolve(
+        json(
+          200,
+          server.library ?? {
+            id: "library-1",
+            name: "DrawTrail",
+            role: "primary",
+            can_write: true,
+            google_photos_enabled: false,
+            replica: null,
+          },
+        ),
+      );
     }
     if (url.pathname === "/api/trash" && method === "GET") {
       return Promise.resolve(json(200, { items: server.trash ?? [], next_cursor: null } satisfies ArtworkList));

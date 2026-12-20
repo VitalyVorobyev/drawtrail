@@ -1,7 +1,8 @@
-use std::process::ExitCode;
+use std::{net::SocketAddr, process::ExitCode, sync::Arc};
 
 use drawtrail_server::{
-    AppState, Config, app, cli, config::Role, openapi_json, sync, web::with_web_app,
+    AppState, Config, app, cf_jwt::CfAccessVerifier, cli, config::Role,
+    google_photos::GooglePhotosService, openapi_json, sync, web::with_web_app,
 };
 use tokio::net::TcpListener;
 
@@ -65,6 +66,16 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     let config = Config::from_env()?;
     let mut state = AppState::open_as(&config.library_dir, &config.role).await?;
     state.allowed_hosts = config.allowed_hosts.clone();
+    state.write_access = config.write_access.clone();
+    state.cf_access = match &config.cf_access {
+        Some(cf_cfg) => Some(Arc::new(CfAccessVerifier::new(cf_cfg)?)),
+        None => None,
+    };
+    state.google_photos = match (&config.role, &config.google_photos) {
+        (Role::Primary, Some(gp_cfg)) => Some(Arc::new(GooglePhotosService::new(gp_cfg.clone())?)),
+        _ => None,
+    };
+    state.require_peer_info = true;
     let listener = TcpListener::bind(&config.addr).await?;
     println!(
         "drawtrail-server listening on http://{} (library: {})",
@@ -93,9 +104,12 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
         }
     };
     let timer = sync::spawn_timer(state.clone());
-    axum::serve(listener, router)
-        .with_graceful_shutdown(shutdown_signal())
-        .await?;
+    axum::serve(
+        listener,
+        router.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown_signal())
+    .await?;
     if let Some(timer) = timer {
         // An interrupted pull leaves the database as it was (ADR 0012).
         timer.abort();

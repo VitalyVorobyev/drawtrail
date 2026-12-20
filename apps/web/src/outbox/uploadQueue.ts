@@ -19,7 +19,7 @@
  */
 import { ApiError, BAD_ANSWER, NETWORK_ERROR, ORPHANED, TIMEOUT, UNREADABLE } from "../api/errors";
 import type { ArtworkDetail } from "../api/types";
-import { retryDelaySeconds } from "../pwa/reachability";
+import { isAuthStatus, isUnreachableStatus, retryDelaySeconds } from "../pwa/reachability";
 import { byAge, isQuotaError, newRecordId } from "./outboxStore";
 import type { OutboxChange, OutboxRecord, OutboxSource, OutboxStore, OutboxTarget, PageTarget } from "./outboxStore";
 
@@ -147,14 +147,26 @@ export function waitingItems(items: readonly UploadItem[]): UploadItem[] {
 
 /** A refusal of the server itself: the same request will not do better, so it is not repeated by itself. */
 export function isRefusal(error: unknown): boolean {
-  return error instanceof ApiError && error.status >= 400 && error.status < 500 && error.status !== 408 && error.status !== 429;
+  return (
+    error instanceof ApiError &&
+    error.status >= 400 &&
+    error.status < 500 &&
+    error.status !== 401 &&
+    error.status !== 408 &&
+    error.status !== 429
+  );
+}
+
+/** An authentication proxy (Cloudflare Access) needs a fresh sign-in before retrying. */
+export function isAuthError(error: unknown): boolean {
+  return error instanceof ApiError && isAuthStatus(error.status);
 }
 
 /** No answer at all (the network, or an upload that stopped moving), or a proxy saying the server behind it is not there. */
 export function isUnreachableError(error: unknown): boolean {
   if (!(error instanceof ApiError)) return false;
   if (error.status === 0) return error.code === NETWORK_ERROR || error.code === TIMEOUT;
-  return error.status === 502 || error.status === 503 || error.status === 504;
+  return isUnreachableStatus(error.status);
 }
 
 /** The server's own failure: a 500, or a success it could not have meant. Tried again, but not for ever. */
@@ -804,7 +816,7 @@ export class UploadQueue {
         entry.record = { ...entry.record, attempts, serverErrors, lastError: errorCode(error) };
         const retryAt = Date.now() + this.#retryDelayMs(attempts);
         this.#patchItem(entry, { status: "queued", error, attempts, retryAt, progress: 0 });
-        if (isUnreachableError(error)) {
+        if (isUnreachableError(error) || isAuthError(error)) {
           this.#unanswered += 1;
           this.#pauseUntil = Math.max(this.#pauseUntil, Date.now() + this.#retryDelayMs(this.#unanswered));
         }

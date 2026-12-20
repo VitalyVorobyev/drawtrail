@@ -45,3 +45,13 @@ Years later, the value of the archive depends on knowing whose words these are a
 - **Age** is shown as one number for a full date and as "8 or 9" for a month or a year that spans a birthday.
 - **Unknown dates** are a headed group of their own at the end of the wall when it is sorted by date made.
 - **Duplicates** found on import are flagged and both copies kept; moving the new copy to the trash is offered, never done by itself.
+
+## Amendment (2026-12-19): Photo EXIF capture date on import
+
+The family agreed to automatically fill `artwork.created_date` (`day` precision) from a photo's embedded EXIF capture timestamp on import, because most photos of drawings are taken the day the drawing is made.
+
+- **Source priority:** `DateTimeOriginal` (`0x9003`), then `DateTimeDigitized` (`0x9004`), then `DateTime` (`0x0132`). Both little-endian (`II`) and big-endian (`MM`) TIFF byte orders and HEIF `Exif` items are supported without modifying original bytes or adding crate dependencies.
+- **Provenance:** the extracted value is stored in `media_asset.capture_metadata` as JSON (`{ "source": "exif", "date": "YYYY-MM-DD", "taken_at": "..." }`).
+- **Import time is never used:** images without valid EXIF capture metadata (including zero/impossible dates such as `0000:00:00 00:00:00`) stay `unknown`.
+- **Always editable:** the auto-filled date can be changed or cleared back to `unknown` at any time.
+- **Backfill:** `drawtrail-server backfill-dates` reads EXIF from untouched originals for existing assets missing `capture_metadata` and dates artworks still marked `unknown`, never overwriting an existing date.
