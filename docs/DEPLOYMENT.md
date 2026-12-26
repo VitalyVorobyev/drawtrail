@@ -18,7 +18,7 @@ How the family's machines run DrawTrail. The **parent's MacBook** is the primary
 
 The library is deliberately outside `~/Documents`, `~/Desktop` and iCloud Drive: macOS guards those folders against background services, and a sync tool must never get hold of a live database.
 
-Each Mac needs, once: the Xcode command-line tools (`xcode-select --install`), [Rust](https://rustup.rs) (the repository's `rust-toolchain.toml` selects the version), [Bun](https://bun.sh) 1.4.2, and a clone of this repository. The guide assumes the clone is at `~/drawtrail`.
+Each Mac needs, once: the Xcode command-line tools (`xcode-select --install`), [Rust](https://rustup.rs) (stable, 1.100 or later; if a build says that it needs a newer Rust, run `rustup update stable`), [Bun](https://bun.sh) 1.4.2, and a clone of this repository. The guide assumes the clone is at `~/drawtrail`.
 
 ## 1. The MacBook: primary
 
