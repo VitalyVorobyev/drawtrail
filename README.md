@@ -10,7 +10,7 @@ The first and only customer is the developer's own family. Working name; not leg
 
 ## Run on your MacBook
 
-Requirements: [Bun](https://bun.sh) 1.4.2 and Rust 1.100 (selected automatically by `rust-toolchain.toml`).
+Requirements: [Bun](https://bun.sh) 1.4.2 and stable Rust, 1.100 or later (`rustup update stable`).
 
 ### Option 1: Try it now (stops on `Ctrl+C`)
 
